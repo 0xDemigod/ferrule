@@ -8,6 +8,7 @@ from math import isfinite
 from ferrule.bars import bars
 from ferrule.checks._common import connection_at, joined, sources_at
 from ferrule.checks.grounding import ONE_LINE, lines_to_ground, shorts_on_earth
+from ferrule.checks.series import meeting, not_fed
 from ferrule.connect import groups, side_code
 from ferrule.findings import Finding, Where, count, finding, site
 from ferrule.grammar import ground_hint
@@ -59,7 +60,8 @@ def terminal_not_fed(model: Model) -> list[Finding]:
     finding. It points at a terminal that no row lands on, when there is one.
     A place also counts as fed when a `power()`, `ret=` or `.pin()` names a
     terminal of the place that `.spare()` marks. A wire that the drawing
-    does not show feeds that terminal.
+    does not show feeds that terminal. Where loads meet, as in the middle of a
+    star, `series.meeting()` says whether the place needs a row.
     """
     col = model.collected
     links = [c for c in col.connections if c.a in col.terminals and c.b in col.terminals]
@@ -75,10 +77,11 @@ def terminal_not_fed(model: Model) -> list[Finding]:
     for el, node in taps:
         if place(node) in found or place(node) in fed:
             continue
-        found[place(node)] = finding(
-            "not-fed",
+        each = not_fed(
+            model,
+            node,
             site(el.where, f"no row feeds {el.text}"),
-            hint=_row_of_ground(model, el, node)
+            _row_of_ground(model, el, node)
             or Hint(
                 "end a row on it with ",
                 Code("feed(", el.code, ")"),
@@ -86,6 +89,10 @@ def terminal_not_fed(model: Model) -> list[Finding]:
                 Code("with wire(", el.code, "): ..."),
             ),
         )
+        if each is None:
+            fed.add(place(node))
+        else:
+            found[place(node)] = each
     return list(found.values())
 
 
@@ -117,7 +124,8 @@ def open_mates(model: Model) -> dict[int, int]:
     """Return the other pin of the pole of each unfed screw, for the poles with no wire on either side.
 
     The `not-fed` finding of the screw names both pins. The common of a
-    changeover contact is in two poles, and has no such pin.
+    changeover contact is in two poles, and has no such pin. Where loads meet
+    at the screw (`series.meeting()`), the other pin has a finding of its own.
     """
     col = model.collected
     found: dict[int, int] = {}
@@ -130,7 +138,7 @@ def open_mates(model: Model) -> dict[int, int]:
             for a, b in (*part.poles, *part.nc)
         ]
         mates = [pole - {screw.node} for pole in poles if screw.node in pole]
-        if screw.ring or len(mates) != 1:
+        if screw.ring or len(mates) != 1 or meeting(model, screw.node)[0] != "error":
             continue
         for mate in mates[0]:
             known = mate in model.connected or mate in model.unresolved or mate in model.spared
@@ -144,13 +152,17 @@ def screw_not_fed(model: Model) -> list[Finding]:
 
     Screws that are wired only to each other in a ring have one finding. A
     device with its supply on the load side has one finding for all of its
-    poles.
+    poles. Where loads meet at a screw, `series.meeting()` says whether the
+    screw needs a wire.
     """
     found = []
     backward: dict[int, list[UnfedScrew]] = {}
     for screw in model.unfed:
-        if screw.backward is None or screw.ring:
-            found.append(_not_fed(model, screw))
+        each = _not_fed(model, screw)
+        if each is None:
+            continue
+        if screw.backward is None or screw.ring or each.level == "warning":
+            found.append(each)
         else:
             backward.setdefault(id(screw.element.device), []).append(screw)
     return found + [_backward(screws) for screws in backward.values()]
@@ -186,8 +198,8 @@ def _backward(screws: Sequence[UnfedScrew]) -> Finding:
     return finding("not-fed", site(at[0], label), *at[1:], hint=hint)
 
 
-def _not_fed(model: Model, screw: UnfedScrew) -> Finding:
-    """Return the finding for *screw*, which nothing connects."""
+def _not_fed(model: Model, screw: UnfedScrew) -> Finding | None:
+    """Return the finding for *screw*, which nothing connects, or None when loads feed it."""
     text = screw.element.text
     hint: Words = "connect this screw to its point with a row, a .pin() or ret="
     part = _part_to_feed(model, screw)
@@ -201,7 +213,7 @@ def _not_fed(model: Model, screw: UnfedScrew) -> Finding:
         hint = "connect both screws to their points with a row, a .pin() or ret="
     if screw.ring:
         label = f"the wires from {text} lead back to it, and nothing else connects it"
-    return finding("not-fed", site(screw.element.where, label), hint=hint)
+    return not_fed(model, screw.node, site(screw.element.where, label), hint)
 
 
 def _part_to_feed(model: Model, screw: UnfedScrew) -> Code | None:
