@@ -4,7 +4,9 @@ A sheet names a screw only where the build lands a wire on it. `Screws`
 answers that from the built project alone: the far end of a wire, whether
 a pin is a terminal or a core, the screws that the lines under a rail
 start at, and how a sheet writes a screw. `ferrule.grid.compose` asks it
-where a line starts and where a Return pin lands.
+where a line starts and where a Return pin lands, and `ferrule.grid.spans`
+asks it where a wire of a cable lands. It also gives the number of a
+point, the rails that give their name to one, and the name that a pin prints.
 """
 
 from __future__ import annotations
@@ -55,6 +57,17 @@ def dashed(end: NodeId) -> str:
     return str(end) if tag is None else f"{tag}-{str(end)[len(tag) + 1 :]}"
 
 
+def pin_name(pin: NodeId) -> str:
+    """Return the name that a glyph prints at *pin*: the pin, the marking or the core, else the whole id."""
+    match pin:
+        case PinId(_, name) | TerminalId(_, name) | BankId(_, name) | CoreId(_, name):
+            return name or str(pin)
+        case RailId() | SupplyId():
+            return str(pin)
+        case _:
+            assert_never(pin)
+
+
 def pins(item: BuiltItem) -> list[BuiltPinAt]:
     """Return every pin of the parts in *item*, at any depth."""
     match item:
@@ -92,6 +105,13 @@ class Screws:
         self.wires = {w.id: w for w in built.wires}
         # The point of each rail and supply, by the name that a row gives it.
         self.rails = {rail.name: p.id for p in reversed(built.points) for rail in p.rails}
+        # For each point that is a rail, by its id: the rails and supplies that have the point's
+        # name.
+        self.rail_ids: dict[NodeId, tuple[RailId | SupplyId, ...]] = {
+            p.id: tuple(rail for rail in p.rails if rail.name == p.name)
+            for p in built.points
+            if p.origin == "rail" and p.name
+        }
         self.cables = {c.tag for c in built.cables}
         self.strips = {s.tag for s in built.strips} | self.cables
         self.markings = {s.tag: {t.marking for t in s.terminals} for s in built.strips}
@@ -261,6 +281,11 @@ class Screws:
         if not found:
             return None
         return min(found, key=lambda wire: (wire.sheet is None, wire.id)).id
+
+    def number(self, point: NodeId | None) -> str | None:
+        """Return the name of *point*, which is its rail or its number, or None when it has none."""
+        found = self.points.get(point) if point is not None else None
+        return found.name if found is not None else None
 
     def text(self, pin: NodeId) -> str | None:
         """Return how a sheet writes *pin*, such as "TB-8" or "PS1 -2", or None when it is no screw.
