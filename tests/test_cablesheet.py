@@ -8,7 +8,7 @@ the number over the line. The tests compare what it reads with the wires of the 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from pathlib import Path
 
@@ -25,8 +25,8 @@ from ferrule.ends import Ends, other_end
 from ferrule.grid.page import Package, draw, package
 from ferrule.ids import CoreId
 from ferrule.labels import LABELS, CoreTexts
-from ferrule.scene import Arc, Box, Circle, Group, Line, Text, struck
-from ferrule.style import Style
+from ferrule.scene import Arc, Box, Circle, Group, Item, Line, Text, struck
+from ferrule.style import STYLE, Style
 from ferrule.symbols import capsule, spread
 
 PANEL = """\
@@ -310,13 +310,20 @@ def test_the_ovals_of_a_sheet_are_in_line(tmp_path: Path) -> None:
     assert len(columns) < len(page.tables) / 2
 
 
-def test_a_drawn_cable_moves_nothing_on_the_other_pages(tmp_path: Path) -> None:
-    def rows(last: str) -> list[object]:
-        built = panel(tmp_path, last=last)
-        items = draw(built, package(built).page("2")).items
-        return [i for i in items if not (isinstance(i, Group) and i.classes == ("border",))]
+def test_a_drawn_cable_takes_only_its_spare_cores_off_the_other_pages(tmp_path: Path) -> None:
+    """Without the spare cores, the page of the rows is the same with the `show=` and without it."""
 
-    assert rows(SHOWN) == rows("")
+    def rows(last: str, draw_spares: bool) -> tuple[list[Item], set[str | None]]:
+        built = panel(tmp_path, last=last)
+        page = package(built, replace(STYLE, draw_spares=draw_spares)).page("2")
+        items = draw(built, page).items
+        spared = {glyph.device for glyph in page.placed.grid.glyphs if glyph.spares}
+        kept = [i for i in items if not (isinstance(i, Group) and i.classes == ("border",))]
+        return kept, spared
+
+    assert rows(SHOWN, False) == rows("", False)
+    assert rows("", True)[1] >= {"W1"}
+    assert rows(SHOWN, True)[1] == set()
 
 
 def test_a_link_is_one_line_between_its_ports(tmp_path: Path) -> None:
@@ -345,7 +352,8 @@ def test_the_cables_of_tumbler_have_what_sheet_9_of_the_pdf_prints(tmp_path: Pat
     """Sheet 9 gives the color of each core, what is at the panel, and what is on the machine.
 
     README.md: core 5 is wire 26, LS1 and LS2 have other tags on sheet 9, and GND is the name that
-    the transcription gives to the ground of the machine.
+    the transcription gives to the ground of the machine. Cores 3 and 4 end at the terminal module
+    of the box, ZL1, which the PDF leaves out.
     """
     _, built = build_all(tmp_path, TUMBLER.read_text("utf-8"))
     found = package(built)
@@ -356,7 +364,7 @@ def test_the_cables_of_tumbler_have_what_sheet_9_of_the_pdf_prints(tmp_path: Pat
     assert [one.right[core] for core in one.cores[:5]] == [
         ["FU1:1L1"], ["R3:A2"], ["LS1:2"], ["LS2:2"], ["TS2:1"],
     ]  # fmt: skip
-    assert [one.left[core] for core in one.cores[2:4]] == [["PLC1:X1"], ["PLC1:X2"]]
+    assert [one.left[core] for core in one.cores[2:4]] == [["ZL1:X1"], ["ZL1:X2"]]
     assert (one.left["9 GN"], one.right["9 GN"]) == (["PE"], ["GND:1"])
     assert two.captions == ["MainPanel", "HMIPanel", "DRAWN AT"]
     assert two.numbers == {"1 BK": "24vdc", "2 WH": "0vdc", "3 RD": "16", "4 GN": "PE"}

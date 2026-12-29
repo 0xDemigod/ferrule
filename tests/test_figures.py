@@ -14,6 +14,7 @@ from pathlib import Path
 import oracle
 import page_checks
 import pytest
+from one_plc_sheet import tumbler_with_one_plc_sheet
 from page_drawings import TWO_SHEETS, card
 from refused import class_mistake
 from test_build import TUMBLER, build_all, build_text
@@ -46,7 +47,9 @@ ZONES = Style(border="zones")
 
 @pytest.fixture(scope="module")
 def tumbler() -> tuple[BuiltProject, Package]:
-    built = ferrule.build(ferrule.record(TUMBLER))
+    """Return Tumbler with the rows of PLC1 on one sheet, and its pages (`one_plc_sheet`)."""
+    source = tumbler_with_one_plc_sheet()
+    built = ferrule.build(ferrule.record(TUMBLER, source=source))
     return built, package(built, ZONES)
 
 
@@ -199,9 +202,9 @@ def test_a_terminal_prints_its_points_name_and_the_zone_of_the_row_that_draws_it
     # A row of sheet 4 draws X1 and Y4.
     assert beside(plc, "X1") == ["1", "(4-B-7)"]
     # This zone is a copy of the grid's own output, not a value read from the PDF.
-    assert beside(plc, "Y4") == ["12", "(4-I-3)"]
+    assert beside(plc, "Y4") == ["12", "(4-H-3)"]
     # The rows draw V1 in four places. The figure names the first.
-    assert beside(plc, "V1") == ["24vdc", "(4-G-3)"]
+    assert beside(plc, "V1") == ["24vdc", "(4-F-3)"]
     # `.pin()` wires C1, and no row draws it.
     assert beside(plc, "C1") == ["0vdc"]
     # `.spare()` leaves X7 open.
@@ -211,7 +214,7 @@ def test_a_terminal_prints_its_points_name_and_the_zone_of_the_row_that_draws_it
     assert beside(plc, "GRD") == [] and terminal_of(plc, "GRD").earth
     relays = figure(found, "4", "R5-8")
     # Sheet 4 draws the coil on 5, and sheet 6 the contact on 9 and 13.
-    assert beside(relays, "5") == ["9", "(4-G-7)"]
+    assert beside(relays, "5") == ["9", "(4-F-7)"]
     assert beside(relays, "13") == ["24vac-A", "(6-B-2)"]
 
 
@@ -236,7 +239,7 @@ def test_a_terminal_names_a_row_of_its_own_page_first(
     contacts = figure(found, "6", "R5-8")
     assert on_sheet(contacts, "6") == [*("9", "13", "10", "14", "11", "15", "12", "16")]
     # No row on sheet 6 draws pin 5, so both figures name its row on sheet 4.
-    assert beside(contacts, "5") == beside(relays, "5") == ["9", "(4-G-7)"]
+    assert beside(contacts, "5") == beside(relays, "5") == ["9", "(4-F-7)"]
     supply = figure(found, "2", "PWS1")
     assert on_sheet(supply, "2") == ["L1", "L2", "L3"]
 
@@ -337,7 +340,7 @@ def test_a_rails_name_goes_on_with_the_zone_of_its_supply_output(
 
 def fed_from_t1() -> BuiltProject:
     """Return Tumbler with the rows of sheet 6 fed from the outputs of T1, and not from TB3."""
-    text = TUMBLER.read_text(encoding="utf-8")
+    text = tumbler_with_one_plc_sheet()
     fed = text.replace("with power(TB3.A, ret=TB3.B):", "with power(AC_24V_A, ret=AC_24V_B):")
     assert fed != text
     return ferrule.build(ferrule.record(TUMBLER, source=fed))
@@ -435,7 +438,7 @@ SHOWN = 'with Sheet("Control"{show}):'
 
 def shown(tmp_path: Path, show: str) -> tuple[BuiltProject, Package]:
     """Return Tumbler with *show* on its sheet "Control", built and drawn as a package."""
-    text = TUMBLER.read_text(encoding="utf-8")
+    text = tumbler_with_one_plc_sheet()
     assert SHOWN.format(show="") in text
     text = text.replace(SHOWN.format(show=""), SHOWN.format(show=show))
     built = build_text(tmp_path, text, "tumbler.py")[1]
@@ -613,7 +616,7 @@ def test_a_box_of_several_inputs_names_each_page_that_draws_one_of_them(
 
 
 def record_shown(tmp_path: Path, show: str) -> ferrule.RecordedProject:
-    text = TUMBLER.read_text(encoding="utf-8")
+    text = tumbler_with_one_plc_sheet()
     path = tmp_path / "tumbler.py"
     path.write_text(text.replace(SHOWN.format(show=""), SHOWN.format(show=show)), encoding="utf-8")
     return ferrule.record(path)
@@ -631,7 +634,7 @@ def test_a_group_listed_twice_in_one_show_is_reported(tmp_path: Path) -> None:
 
 
 def test_a_group_shown_on_two_sheets_is_reported(tmp_path: Path) -> None:
-    text = TUMBLER.read_text(encoding="utf-8")
+    text = tumbler_with_one_plc_sheet()
     text = text.replace(SHOWN.format(show=""), SHOWN.format(show=", show=[PLC1.outputs]"))
     text = text.replace('with Sheet("PLC"):', 'with Sheet("PLC", show=[PLC1.outputs]):')
     path = tmp_path / "tumbler.py"
