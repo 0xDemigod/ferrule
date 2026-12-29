@@ -92,7 +92,9 @@ arrow that the sheet draws as one page. Each fault is one of these:
   for terminal symbols follow the rules for a page cut.
 
 `check_pages()` reads the build through `ferrule.grid.started`, and through
-`ferrule.grid.joined` where the rows of the pages are joined. So a sheet asks
+`ferrule.grid.joined` where the rows of the pages are joined. When a cut parted
+a pin from a name that stands for it, the sheet asks for the arrow of the pin
+too (`Grid.crossed`, `ferrule.grid.boxed.with_crossed`). A sheet asks
 for no name and no pin of the source of a block that starts no line.
 `ferrule.grid.asked` reads most of what a sheet asks for from the build. A
 sheet asks its pages for each of these:
@@ -337,8 +339,10 @@ a sheet:
 A port or a name stands for an end of a wire when it has that pin, or
 gives the pin or the rail. A wire can come from a pin that this sheet does
 not name and no cell draws. That pin is on another page, so a name, an
-arrow or a stub of the wire's point stands for it. Nothing but a port
-stands that way for a pin that the sheet names, or for a terminal or a
+arrow or a stub of the wire's point stands for it. A block of this sheet can
+start at a pin that a row of another sheet draws (`Uses.elsewhere`). A name of
+the point stands for that pin too. Nothing but a port
+stands that way for another pin that the sheet names, or for a terminal or a
 core that a wire of the sheet ends on.
 
 A wire of another sheet counts for "false" too, because the line from a
@@ -414,6 +418,7 @@ from ferrule.built import (
     windows_of,
 )
 from ferrule.grid.asked import Asked, Users, asks, users
+from ferrule.grid.boxed import with_crossed
 from ferrule.grid.cells import (
     BACK,
     CUT_KINDS,
@@ -427,11 +432,13 @@ from ferrule.grid.cells import (
     goes_out,
     groups,
     parts_of,
+    refers,
 )
 from ferrule.grid.grounds import on_their_lines
 from ferrule.grid.joined import rows_joined
 from ferrule.grid.screws import Screws
 from ferrule.grid.started import started
+from ferrule.grid.uses import Crossed
 from ferrule.ids import BankId, CoreId, PinId, RailId, SupplyId, TerminalId, tag_of
 
 if TYPE_CHECKING:
@@ -740,6 +747,8 @@ def check_pages(pages: Sequence[Grid], built: BuiltProject, sheet: BuiltSheet) -
 
     *pages* holds every page of the sheet, in order.
     """
+    crossed: Crossed = frozenset().union(*(page.crossed for page in pages))
+    built = with_crossed(built, sheet.number, crossed)
     built = started(on_their_lines(built))
     built = rows_joined(built, sheet.number, any(page.apart for page in pages))
     (sheet,) = (each for each in built.sheets if each.number == sheet.number)
@@ -862,8 +871,10 @@ def check_pages(pages: Sequence[Grid], built: BuiltProject, sheet: BuiltSheet) -
                 wrong -= asked.led.keys()
             else:
                 # The name of a terminal cites no arrow. A block that starts from an `as` name
-                # lists no pin, so `stands` is empty there.
-                due = {p for p in stands if isinstance(p, PinId) and (p, False) in asked.cites}
+                # lists no pin, so `stands` is empty there. A text for a pin that only an `as` name
+                # cites has the pin on its own page, so it cites no arrow.
+                due = {p for p in stands if isinstance(p, PinId) and p in asked.texts}
+                due = due if refers(glyph) else set()
                 wrong |= (due - {*glyph.cites}) | ({*glyph.cites} - stands if stands else set())
             found += [
                 Fault(
@@ -889,6 +900,8 @@ def check_pages(pages: Sequence[Grid], built: BuiltProject, sheet: BuiltSheet) -
     here = asked.named | asked.started | asked.rails | cells | given
     here |= {p.pin for stub in stubs for p in stub.pins if p.pin is not None}
     here |= asked.screws
+    # A name stands for a pin of another sheet, also when a block of this sheet starts at the pin.
+    here -= asked.elsewhere
     by_id = {wire.id: wire for wire in built.wires}
     # The cells right of the loads that draw the pin after the last contact of an odd return,
     # by the pin: those whose net has a name of the pin's point, and the others.

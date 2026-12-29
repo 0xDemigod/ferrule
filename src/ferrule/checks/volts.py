@@ -9,14 +9,17 @@ from dataclasses import replace
 
 from ferrule.checks._common import joined
 from ferrule.checks.ratings import class_names
-from ferrule.data import tolerance, unlisted, with_tolerances
+from ferrule.data import nameplate_volts, tolerance, unlisted, with_tolerances
 from ferrule.declare import Rail
 from ferrule.findings import Finding, Where, finding, site
 from ferrule.hints import Code, Hint, New, Words, py_name, spread
 from ferrule.model import Model
 from ferrule.quantities import TableTolerance, Tolerance, Value, Voltage
 from ferrule.view import resistors
-from ferrule.volts import Across, Lines, has_lines, points_of, untold, voltages
+from ferrule.volts import Across, Lines, has_lines, points_of, rated_for, untold, voltages
+
+EXACT = Tolerance(0, 0)
+"""What `tolerance=0` states: the part runs on the voltage that it states, and on no other."""
 
 
 def volts_mismatch(model: Model) -> list[Finding]:
@@ -25,6 +28,11 @@ def volts_mismatch(model: Model) -> list[Finding]:
     A range holds any voltage inside it, and "vac/dc" holds AC and DC. A
     part with a tolerance must hold the whole swing of its supply (`holds()`).
     A part whose voltage the build can't tell, as behind a resistor, is not reported.
+
+    A maker rates a load for 230 V when the system is called 240 V. So a part
+    that states an AC voltage and no tolerance also holds the system voltage
+    that the data files pair with it (`rated_for()`). The top of a range
+    counts too, so "208..230vac" holds 240 V.
 
     A part is a load, or an input such as a PLC's. An input gets the voltage
     between its pin and its common, whichever of the two is the plus.
@@ -62,10 +70,11 @@ def volts_mismatch(model: Model) -> list[Finding]:
     parse, the class's voltage is not read, because that keyword has a
     finding of its own.
 
-    When the build can't read the tolerances from the data files, it skips
-    the check. A type that takes its tolerance from them then has none, so
+    When the build can't read the tolerances or the nameplate voltages from
+    the data files, it skips the check. A type that takes its tolerance from them then has none, so
     the check would report a part whose tolerance holds the voltage across
-    it. The `data-file` error reports the problem.
+    it. Without the nameplate voltages, it would report a 230 V heater on
+    240 V. The `data-file` error reports the problem.
 
     A part whose own tolerance doesn't read, such as a `tolerance_of()`
     kind that no table lists or `tolerance=1.5`, has a band that the build
@@ -75,7 +84,7 @@ def volts_mismatch(model: Model) -> list[Finding]:
     The `rating-value` error reports the tolerance.
     """
     supply = tolerance("ac-supply")
-    if supply is None:
+    if supply is None or nameplate_volts() is None:
         return []
     found, dropped = [], resistors(model).dropped
     names = class_names(model)
@@ -88,8 +97,6 @@ def volts_mismatch(model: Model) -> list[Finding]:
         stated = [v for v in rec.values if describes(v, load.part)]
         mine = list(with_tolerances(stated))
         band = next((v.quantity for v in mine if isinstance(v.quantity, Tolerance)), None)
-        if band == Tolerance(0, 0):
-            band = None
         # A tolerance that doesn't read leaves the part's band unknown, not exact. The part
         # is checked with the widest band that reads, and the finding names no band.
         unknown = _banded(stated) and not _banded(mine)
@@ -111,12 +118,12 @@ def volts_mismatch(model: Model) -> list[Finding]:
                 continue
             text, code = load.text, load.code
             built = f"{own}"
-            if band is not None:
+            if band not in (None, EXACT):
                 built += f" {band} ({volts_range(*widened(own, band))})"
             gets = []
             for each in wrong:
                 across = f"{each.voltage}"
-                if band is not None and each.voltage.ac:
+                if band not in (None, EXACT) and each.voltage.ac:
                     across += f" {Tolerance(*supply)} ({volts_range(*swing(each.voltage))})"
                 gets.append(f"{across} from {joined(list(each.sources))}")
             got = ", and ".join(gets)
@@ -464,12 +471,15 @@ def holds(own: Voltage, volts: Voltage, band: Tolerance | None = None) -> bool:
     """Say whether a part built for *own*, with tolerance *band*, may be wired across *volts*.
 
     With no band, the part's own range must hold the nominal voltage
-    across it. With a band, the part's range, widened by the band, must
-    hold the lowest and highest voltage that the supply gives (`swing()`).
+    across it, or the part is rated for a system of that voltage
+    (`rated_for()`). With `EXACT`, only its own range counts. With any other
+    band, the part's range, widened by the band, must hold the lowest and
+    highest voltage that the supply gives (`swing()`).
     """
     kind = same_kind(own, volts)
-    if band is None:
-        return kind and own.low <= volts.low and volts.high <= own.high
+    if band is None or band == EXACT:
+        inside = own.low <= volts.low and volts.high <= own.high
+        return kind and (inside or (band is None and rated_for(own, volts)))
     (low, high), (least, most) = widened(own, band), swing(volts)
     return kind and low <= least and most <= high
 
@@ -493,14 +503,14 @@ def fixes(
         found.append(change)
         if holds(own, own, band):
             found.append(Hint("wire ", code, f" across {own}"))
-    if band is not None:
+    if band is not None and band != EXACT:
         need = wider(own, volts, band)
         # tolerance() refuses an end over 1, so the hint offers no wider tolerance.
         if max(need.minus, need.plus) <= 1 and holds(own, volts, need):
             found.append(
                 Hint(f"write tolerance={python(need)} if ", code, "'s datasheet allows it")
             )
-        if holds(own, volts):
+        if holds(own, volts, EXACT):
             found.append("write tolerance=0 to compare the stated voltages only")
     return found
 

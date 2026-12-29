@@ -1203,6 +1203,35 @@ SHEETS = {
     ),
 }
 
+# The cut of this sheet asks for an arrow at X1, X2 and X3. The arrows make the wires longer than
+# they are on the sheet as it is first composed. In the `iec` preset the arrows of Z1 and Z2 on
+# page 2.1 stand in one zone, and each name refers to its own.
+ARROWS_IN_ONE_ZONE = (
+    "    with power(P, ret=N1):\n        with wire(LS2) as X1: load(R1)\n"
+    "    with power(P, ret=N1):\n        with wire(LS3) as X2: load(R2)\n"
+    "    with power(P, ret=N1):\n        with wire(LS4) as X3: load(R3)\n"
+    "    with power(P, ret=N1):\n"
+    "        with wire(LS1, Or(X1, And(X1, R1.contact)), Or(X2, X1, X3)) as Z1:\n"
+    "            with power(Z1):\n"
+    "                with wire(Or(And(LS5, R2.contact), Z1, Z1), R3.contact) as Z2:\n"
+    "                    with power(Z1): load(R4)\n"
+    "        load(R6)\n"
+    "        load(R7)\n"
+    "    with power(Z2, ret=N1): load(R5)\n"
+)
+SHAPES |= {
+    "arrows that a cut asks for, two of them in one zone": ARROWS_IN_ONE_ZONE,
+    # The build rejects this drawing, because Z1 ends at no pin of its own.
+    "an as name after an Or of two names, at no pin": (
+        "    with power(P, ret=N1):\n"
+        "        with wire(LS3) as X1: load(R1)\n"
+        "        with wire(LS4) as X2: load(R3)\n"
+        "        with wire(LS1, LS2, Or(X1, X1)) as Z1:\n"
+        "            with wire(Or(And(Z1, Or(X2, Z1)), Z1)) as Z2:\n"
+        "                load(R4)\n"
+    ),
+}
+
 
 def _cases() -> list[object]:
     cases: list[object] = []
@@ -1218,6 +1247,33 @@ def _cases() -> list[object]:
 @pytest.mark.parametrize("text", _cases())
 def test_the_shape_draws_as_a_package_that_checks_clean(text: str) -> None:
     check_grid(text)
+
+
+# The build rejects this drawing, because the row of the long name has no part. So the name ends at
+# PWS1:+ itself, and the cut asks for an arrow there. The name PWS1 / 24vdc stands for the pin too,
+# on the page of PWS1, and cites no arrow. With the arrow, the sheet fits on one page.
+NAME_ON_AN_OUTPUT = (
+    "    with power(L1, L2, L3): load(PWS1)\n"
+    "    with power(P, ret=N1):\n        with wire(LS1) as X1: load(R1)\n"
+    "    with power(P, ret=N1):\n        with wire(LS2) as X2: load(R3)\n"
+    "    with power(DC, ret=DC0):\n        with wire(Or(X1, X1)) as Z1: ...\n"
+    "    with power(DC, ret=DC0):\n        with wire(X2) as Z2_CALL_FOR_HEAT: ...\n"
+    "    with power(Z1, ret=N1): load(R2)\n"
+    "    with power(Z2_CALL_FOR_HEAT, ret=N1): load(R4)\n"
+)
+# The same, with the block of the long name on the next page.
+NAME_ON_AN_OUTPUT_TWO_PAGES = NAME_ON_AN_OUTPUT.replace(
+    "Or(X1, X1)", "Or(X1, And(R1.contact, LS5))"
+)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [ARROWS_IN_ONE_ZONE, NAME_ON_AN_OUTPUT, NAME_ON_AN_OUTPUT_TWO_PAGES],
+    ids=["two arrows in one zone", "an as name on a supply output", "its block on the next page"],
+)
+def test_the_arrows_of_a_cut_draw_in_the_iec_preset(rows: str) -> None:
+    check_grid(drawing(rows), PRESETS["iec"])
 
 
 def test_a_stub_to_the_bank_of_ret_draws_in_the_iec_preset_too() -> None:
@@ -1362,7 +1418,7 @@ def slanted(placed: Placed) -> list[tuple[int, int]]:
     return [at for box, _, at in wires(placed) if box.w > 1e-6 and box.h > 1e-6]
 
 
-def check_grid(text: str, style: Style = STYLE) -> None:
+def check_grid(text: str, style: Style = STYLE, *, always: bool = True) -> None:
     """Draw *text* as a package in *style* and assert everything that must hold of its pages.
 
     The pages of each sheet print as n, n.1, n.2 and so on, in order. The
@@ -1390,7 +1446,8 @@ def check_grid(text: str, style: Style = STYLE) -> None:
     with no error nothing on it reaches above the frame or into the
     title band. The references, the figures, the arrows of the page cuts
     and the earth marks pass the checks of `tests/page_checks.py`
-    (`package_faults`), and each text of a slot prints (`silent_faults`).
+    (`package_faults`). With *always* False, the references of a drawing that the build rejects
+    go unchecked there. Also, each text of a slot prints (`silent_faults`).
     No chevron of a molded plug stands on other ink or on a text
     (`chevron_faults`).
     """
@@ -1409,7 +1466,8 @@ def check_grid(text: str, style: Style = STYLE) -> None:
         ]
         if sheet.blocks:
             grids = [page.placed.grid for page in pages]
-            whole = composed(built, sheet, style, apart=grids[0].apart)
+            # An arrow that a cut asks for takes room, so the wires of the sheet run farther.
+            whole = composed(built, sheet, style, apart=grids[0].apart, crossed=grids[0].crossed)
             assert unexpected(grids, built, sheet) == []
             assert count_faults(grids, whole) == [], labels
             assert undrawn(grids, built, sheet) == [], labels
@@ -1443,7 +1501,8 @@ def check_grid(text: str, style: Style = STYLE) -> None:
         assert scene.items, page.label
         if clean:
             assert oracle.outside_frame(scene) == [], page.label
-    assert page_checks.package_faults(built, found, style) == []
+    refer = always or not rejected
+    assert page_checks.package_faults(built, found, style, references=refer) == []
 
 
 def test_a_fixed_set_of_blocks_from_a_bank_draws_as_a_package_that_checks_clean() -> None:
@@ -1492,8 +1551,9 @@ def test_a_fixed_set_of_composed_drawings_draws_as_a_package_that_checks_clean()
 @settings(max_examples=MANY // SHARDS, deadline=None, suppress_health_check=SLOW)
 @given(text=drawings())
 def test_every_composed_drawing_draws_as_a_package_that_checks_clean(shard: int, text: str) -> None:
-    check_grid(text)
-    check_grid(text, PRESETS["iec"])
+    # An error can put a name on the wrong point, and no rule says which references it then needs.
+    check_grid(text, always=False)
+    check_grid(text, PRESETS["iec"], always=False)
 
 
 @pytest.mark.parametrize(
