@@ -256,6 +256,32 @@ def test_a_row_with_too_many_lines_has_one_finding(tmp_path: Path, given: int) -
     (error,) = built.errors
     assert error.code == "line-count"
     assert error.frames[0].label == f"takes 1 pole, {OTHERS}and the row brings {given} lines"
+    # A load needs a return, so a row from one line can't do without ret=.
+    assert error.hint == f"start the row from 1 line and write the other side in ret=, {FIX}"
+
+
+def test_the_hint_for_a_feed_from_two_lines_names_no_return(tmp_path: Path) -> None:
+    text = drawing('K1 = Disconnect("K1").spare("3..6")', "    with power(L1, L2): feed(K1)\n")
+    _, built = build_text(tmp_path, text, "panel.py")
+    (error,) = [f for f in built.errors if f.code == "line-count"]
+    assert error.hint == f"start the row from 1 line, {FIX}"
+
+
+def test_the_hint_for_a_row_that_has_a_return_names_no_other(tmp_path: Path) -> None:
+    text = drawing(
+        f'K1 = Disconnect("K1").spare("3..6")\n{LAMP}',
+        "    with power(L1, L2, ret=N), wire(K1): load(H1)\n",
+    )
+    _, built = build_text(tmp_path, text, "panel.py")
+    (error,) = [f for f in built.errors if f.code == "line-count"]
+    assert error.hint == f"start the row from 1 line, {FIX}"
+
+
+def test_the_hint_for_a_row_that_ends_in_a_feed_names_no_return(tmp_path: Path) -> None:
+    devices = 'K1 = Disconnect("K1").spare("3..6")\nTB = Strip("TB", A=Bank(2))'
+    text = drawing(devices, "    with power(L1, L2), wire(K1): feed(TB.A)\n")
+    _, built = build_text(tmp_path, text, "panel.py")
+    (error,) = [f for f in built.errors if f.code == "line-count"]
     assert error.hint == f"start the row from 1 line, {FIX}"
 
 

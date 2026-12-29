@@ -1395,7 +1395,7 @@ class _Collector:
         spare = len(self._poles(rec, part, el.nc)) - len(poles)
         after = max(takes, min(len(lines), takes + spare))
         if len(lines) != takes and not _any_dead(lines):
-            self._line_count(el, part, takes, len(lines), via, poles, ends_row)
+            self._line_count(self.header, el, part, takes, len(lines), via, poles, ends_row)
             return self._fail(el, part, lines, after)
         for line, (i, _) in zip(lines, routes, strict=False):
             into = poles[i][0].name
@@ -1597,7 +1597,7 @@ class _Collector:
         # The page draws the part with its pins, even when the row brings another number of lines.
         self._path(el, paths)
         if len(lines) != len(ins) and not _any_dead(lines):
-            self._line_count(el, part, len(ins), len(lines))
+            self._line_count(ep, el, part, len(ins), len(lines))
             self._fail(el, part, lines, 0)
             return
         self.out.endpoints.append(el)
@@ -1669,6 +1669,15 @@ class _Collector:
     def _ret_block(self, item: Endpoint | WireBlock) -> PowerBlock | None:
         """Return the power block whose ret= applies to *item*, or None."""
         return self.out.ret_block(self.above.get(id(item), ()))
+
+    def _lacks_ret(self, row: _Item | None) -> bool:
+        """Say whether *row*, or a row in it, ends in a `load()` that no `ret=` applies to.
+
+        A `feed()` and an input need no `ret=`.
+        """
+        if isinstance(row, WireBlock):
+            return any(map(self._lacks_ret, row.body))
+        return isinstance(row, Endpoint) and row.verb == "load" and self._ret_block(row) is None
 
     def _returns(self) -> None:
         """List the wire that each `ret=` asks for, to each Return pin of the loads under it.
@@ -1798,6 +1807,7 @@ class _Collector:
 
     def _line_count(
         self,
+        row: Endpoint | WireBlock | None,
         el: Element,
         part: Part,
         takes: int,
@@ -1806,20 +1816,22 @@ class _Collector:
         poles: Sequence[tuple[Pin, Pin]] = (),
         ends_row: bool = False,
     ) -> None:
+        """Report that *el* takes another number of lines than *row* brings."""
         rec = el.device
         name = py_name(rec.tag)
         lines = _count(takes, "line")
         what = _count(takes, "pole") if isinstance(part, Through) else lines
         label = f"takes {what}, and the row brings {_count(given, 'line')}"
-        hint: Words = f"start the row from {lines}, or use a part of {name} that takes {given}"
+        start = f"start the row from {lines}"
+        returns = not isinstance(part, Load) or bool(part.returns)
+        if takes == 1 and returns and self._lacks_ret(row):
+            start += " and write the other side in ret="
+        hint: Words = f"{start}, or use a part of {name} that takes {given}"
         if isinstance(part, Load):
-            hint = f"start the row from {lines}"
+            hint = start
             if len(part.ins) == len(part.returns) == 1:
                 label = f"takes {_TWO_WAYS}, and the row brings {given}"
-                hint = (
-                    "start the row from 1 line and write the other side in ret=, or start it from "
-                    f"the 2 lines that {name} is between"
-                )
+                hint = f"{start}, or start it from the 2 lines that {name} is between"
             hint = Hint(hint, _phases(rec, part, takes, given))
         elif isinstance(part, Through) and takes == 1:
             hint = _one_line(given, ends_row)
@@ -1827,19 +1839,19 @@ class _Collector:
         fit = contact_names(rec, el.nc, given) if isinstance(part, Through) else None
         contacts = "" if fit is None else Hint(f", or name a contact that takes {given}: ", fit)
         if contacts:
-            hint = Hint(f"start the row from {lines}", contacts)
+            hint = Hint(start, contacts)
         options = [j.jumper.when for j in via if j.jumper.when is not None]
         option = self._option_for(rec, poles, given)
         if options:
             label = f"takes {lines} with {options[0]}=True, and the row brings {given}"
-            hint = f"start the row from {lines}, or remove {options[0]}=True"
+            hint = f"{start}, or remove {options[0]}=True"
         elif via:
             label = f"takes {lines} through its jumpers, and the row brings {given}"
-            hint = f"start the row from {lines}"
+            hint = start
         elif option is not None:
             load = option.replace("_", "-")
             hint = Hint(
-                f"start the row from {lines}, or, for a {load} load, declare ",
+                f"{start}, or, for a {load} load, declare ",
                 Code(f'{rec.type}("{rec.tag}", ..., {option}=True)'),
                 contacts,
             )
@@ -1850,7 +1862,7 @@ class _Collector:
                 label = f"takes {what}, because .spare() names the others, and {rest}"
             if given <= len(every) > 1 and not contacts:
                 hint = (
-                    f"start the row from {lines}, or make .spare() name both pins "
+                    f"{start}, or make .spare() name both pins "
                     "of each pole that the row does not use, and no other pole"
                 )
         self._report("line-count", site(el.where, label), hint=hint)
