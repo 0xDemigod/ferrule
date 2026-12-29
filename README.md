@@ -18,13 +18,13 @@ with Sheet("Control"):
             load(pump_starter)
 ```
 
-Each row reads left to right, like the schematic. In the last one, 24 V goes through the stop button, then the start button or the seal-in contact, then the overload's trip contact, to the starter's coil. `.nc` picks a normally closed contact, and `ret=` names where the other side of the coil goes. The [Quickstart](docs/getting-started/quickstart.md) has the whole file, where each device is declared once with its tag.
+Each row reads left to right, like the schematic. In the last one, 24 V goes through the stop button, then the start button or the seal-in contact, then the overload's trip contact, to the starter's coil. `.nc` picks a normally closed contact, and `ret=` names where the other side of the coil goes. The [Quickstart](https://github.com/ssweber/ferrule/blob/main/docs/getting-started/quickstart.md) has the whole file, where each device is declared once with its tag.
 
 `ferrule build pump.py` draws the Control sheet like this:
 
-![The Control sheet, with the seal-in contact under the start button](docs/images/quickstart-control.svg)
+![The Control sheet, with the seal-in contact under the start button](https://raw.githubusercontent.com/ssweber/ferrule/main/docs/images/quickstart-control.svg)
 
-**Start with the [Quickstart](docs/getting-started/quickstart.md).** You draw this panel, fix one mistake and open the drawing. [Core concepts](docs/getting-started/concepts.md) covers PLC inputs and outputs, terminals, and devices of your own.
+**Start with the [Quickstart](https://github.com/ssweber/ferrule/blob/main/docs/getting-started/quickstart.md).** You draw this panel, fix one mistake and open the drawing. [Core concepts](https://github.com/ssweber/ferrule/blob/main/docs/getting-started/concepts.md) covers PLC inputs and outputs, terminals, and devices of your own.
 
 ## What it does
 
@@ -38,11 +38,16 @@ The examples show how ferrule reads. They are not designs to build from.
 
 ## Install
 
-You need Python 3.11 or later, and Git. The `ferrule` on PyPI is only a placeholder, so install from GitHub:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Then run:
 
 ```bash
-pip install git+https://github.com/ssweber/ferrule
+uv init --bare --python 3.11 pump
+cd pump
+uv add ferrule
+uv run ferrule init
 ```
+
+`ferrule init` writes a first drawing and prints the command that draws its pages. The [quickstart](https://github.com/ssweber/ferrule/blob/main/docs/getting-started/quickstart.md) goes on from there. To use pip, you need Python 3.11 or later. Run `pip install ferrule`, then run `ferrule init` in an empty folder.
 
 ## Layout
 

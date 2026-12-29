@@ -145,12 +145,14 @@ def test_the_steps_of_the_quickstart_work_in_order(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     page = QUICKSTART.read_text("utf-8")
-    steps = [step.split()[1:] for step in blocks(QUICKSTART, "bash") if step.startswith("ferrule")]
+    monkeypatch.setenv("UV_RUN_RECURSION_DEPTH", "1")
+    run = "uv run ferrule "
+    steps = [s.removeprefix(run).split() for s in blocks(QUICKSTART, "bash") if s.startswith(run)]
     first, second, check, build = steps
     assert "Type `Pump` as the name of the package, and press Enter at each other question." in page
     monkeypatch.setattr("sys.stdin", io.StringIO("Pump\n" + 5 * "\n"))
     assert main(first) == 0
-    assert capsys.readouterr().out.endswith(f"\n    ferrule {' '.join(second)}\n")
+    assert capsys.readouterr().out.endswith(f"\n    {run}{' '.join(second)}\n")
     comment, *lines = (tmp_path / "ferrule.toml").read_text("utf-8").splitlines(keepends=True)
     assert ["".join(lines)] == blocks(QUICKSTART, "toml")
     # The comment links to a page of these docs.
@@ -285,6 +287,19 @@ def test_each_link_to_a_file_works(page: Path) -> None:
     assert links
     for link in links:
         assert link.startswith("https://") or (page.parent / link).exists(), link
+
+
+def test_the_readme_links_to_files_by_their_address_on_github() -> None:
+    """PyPI shows the README of the release, and a relative link goes nowhere there."""
+    root = DOCS.parent
+    links = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", (root / "README.md").read_text("utf-8"))
+    assert [link for link in links if not link.startswith("https://")] == []
+    ours = re.compile(
+        r"https://(?:github\.com/ssweber/ferrule/blob|raw\.githubusercontent\.com/ssweber/ferrule)/main/(.+)"
+    )
+    files = [found[1] for link in links if (found := ours.fullmatch(link))]
+    assert files
+    assert [file for file in files if not (root / file).is_file()] == []
 
 
 if __name__ == "__main__":
