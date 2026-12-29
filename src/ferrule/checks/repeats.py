@@ -12,6 +12,7 @@ from ferrule.findings import Finding, finding
 from ferrule.grammar import And, Or, elements
 from ferrule.hints import Code, Hint, code_list
 from ferrule.model import Model
+from ferrule.names import without_side
 from ferrule.parts import Terminal, Through
 from ferrule.project import (
     Element,
@@ -110,7 +111,7 @@ def ends_meet(model: Model, found: Sequence[Finding]) -> list[Finding]:
             problem += f" One wire joins these rows, so each of their contacts switches {text} too."
         hint = _one_header(ways) or (
             "write one header with an Or that has a branch for each of these rows, such as "
-            "Or(LS1, And(A, LS2)), and put each of their rows in it once. Begin a branch with a name "
+            "Or(PB1, And(A, PB2)), and put each of their rows in it once. Begin a branch with a name "
             "from `as` when its row starts at another point, or when other rows use that point too"
         )
         second = next(end for end, blocks in rows if blocks[-1] is not ways[0][-1])
@@ -140,7 +141,8 @@ def _one_header(ways: Sequence[tuple[PowerBlock | WireBlock, ...]]) -> Hint | No
         id(row.element) for *_, block in ways for row in block.body if isinstance(row, Endpoint)
     }
     for el in (el for *_, block in ways for el in elements(block)):
-        text = str(el.words).lstrip("~")
+        words = str(el.words)
+        text = without_side(words)
         # In `SW[0].contact[1]`, the device is `SW[0]`.
         device = re.split(r"(?<=\])|[.(]", text)[0]
         # A bare `K1` is the contact in a header, and the coil at an end.

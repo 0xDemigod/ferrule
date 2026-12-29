@@ -45,12 +45,12 @@ with Sheet("Power"):
 
 with Sheet("PLC inputs", show=[plc]):
     with power(DC_24V):
-        with wire(door_switch):                     sense(plc.x[1])
-        with wire(tank_float):                      sense(plc.x[2])
+        with wire(door_switch.no):                  sense(plc.x[1])
+        with wire(tank_float.no):                   sense(plc.x[2])
         comment("Pump running")
         with wire(pump_starter.aux):                sense(plc.x[3])
 
 with Sheet("Pump control"):
     with power(DC_24V, ret=DC_0V):
-        with wire(plc.y[1]):                        load(pump_relay)
-        with wire(pump_relay, ~pump_overload.trip): load(pump_starter)
+        with wire(plc.y[1]):                          load(pump_relay)
+        with wire(pump_relay, pump_overload.trip.nc): load(pump_starter)

@@ -4,7 +4,7 @@
       coil    A1-A2                          load(C1)
       poles   1L1-2T1, 3L2-4T2, 5L3-6T3      wire(C1)
       aux[1]  13-14                      NO  C1.aux[1]
-      aux[2]  21-22                      NC  ~C1.aux[2]
+      aux[2]  21-22                      NC  C1.aux[2].nc
 
 The first line has the tag and the type. Each other line has the name of a
 part, the pins that the device prints, what the part is, and the code that
@@ -167,20 +167,23 @@ def _part_lines(names: Mapping[str, object], rec: DeviceRec) -> list[Line]:
 
 
 def _contact_lines(names: Mapping[str, object], sides: Sequence[ContactSide]) -> list[Line]:
-    """Return a line for each of *sides*, the sides of one contact. A changeover contact has two.
+    """Return a line for each of *sides*, the sides of one contact. It is a changeover contact when
+    its two sides share a pin.
 
     A timed contact has its delay too, such as "NO, on delay 5 s". A contact
     of a selector switch has the positions that close the side.
     """
+    pins = [{pin.text for pole in side.poles for pin in pole} for side in sides]
+    kind = "changeover, " if len(pins) > 1 and set.intersection(*pins) else ""
     out: list[Line] = []
     for side in sides:
         name = _shown_name(side.owner, side.part) if not out else ""
-        what = ("changeover, " if len(sides) > 1 else "") + ("NC" if side.nc else "NO")
+        what = kind + ("NC" if side.nc else "NO")
         if side.delay is not None:
             what += f", {side.delay}"
         part = side.owner.parts[side.part]
         if isinstance(part, Contact) and part.turn is not None:
-            what = f"closed in {' or '.join(part.turn.closing(side.nc))}"
+            what = f"closed in {' or '.join(part.turn.closing)}"
         code = _code(names, side.owner, side.part, side.code, "wire", side.nc)
         out.append((name, _poles(side.ends), what, code))
     return out
@@ -202,10 +205,10 @@ def _code(
     relay = rec.relay_at(name)
     if relay is not None and (known := _relay_name(names, relay)) is not None:
         bare = verb is not None and relay_part(relay, verb, nc) == name
-        whole = Code("~" if nc else "", relay.code) if bare else code
+        whole = Code(relay.code, owner.side_mark(key, nc)) if bare else code
         return whole.text(Names({relay: known}))
     bare = verb is not None and default_part(rec, verb, nc) == name
-    return _named(names, rec, Code("~" if nc else "", rec.row_code) if bare else code)
+    return _named(names, rec, Code(rec.row_code, owner.side_mark(key, nc)) if bare else code)
 
 
 def _relay_name(names: Mapping[str, object], relay: Relay) -> str | None:

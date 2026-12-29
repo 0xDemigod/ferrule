@@ -140,8 +140,8 @@ def test_a_row_picks_the_nc_side_and_one_of_several_contacts() -> None:
         'pair = TwoRelays("K1-2", relays="K1 K2").spare("coil[1]", "ch[1]", "ch[2]")\n'
         'K1, K2 = pair.relays\nL2 = PilotLight("L2")',
         "load(K2)",
-        "with wire(~K2.ch[1]): load(L1)",
-        "with wire(K2.ch[2]): load(L2)",
+        "with wire(K2.ch[1].nc): load(L1)",
+        "with wire(K2.ch[2].no): load(L2)",
         before=OWN,
     )
     assert findings(text) == []
@@ -152,8 +152,8 @@ def test_a_row_picks_the_nc_side_and_one_of_several_contacts() -> None:
 @pytest.mark.parametrize(
     ("contact", "screw"),
     [
-        ('K2.ch[2]("13", color="VIO")', "44"),
-        ('~K2.ch[1]("13", color="VIO")', "32"),
+        ('K2.ch[2].no("13", color="VIO")', "44"),
+        ('K2.ch[1].nc("13", color="VIO")', "32"),
     ],
 )
 def test_a_color_on_one_of_several_contacts_is_in_the_wire_list(contact: str, screw: str) -> None:
@@ -210,7 +210,7 @@ def test_the_nc_side_of_a_relay_takes_a_number_and_a_color() -> None:
     text = drawing(
         'pair = TwoRelays("K1-2", relays="K1 K2").spare("coil[1]", "ch[1]")\nK1, K2 = pair.relays',
         "load(K2)",
-        'with wire(~K2("13", color="VIO")): load(L1)',
+        'with wire(K2.nc("13", color="VIO")): load(L1)',
         before=own.replace("(1, 2, 3, 4)", "(1, 2)"),
     )
     assert findings(text) == []
@@ -222,7 +222,7 @@ def test_the_wire_to_the_coil_of_a_relay_has_the_color_of_its_number() -> None:
     declared = f'{MODULE}\n{NAMES}\nwith Location("Field"): LS1 = LimitSwitch("LS1")'
     text = drawing(
         declared,
-        'with wire(LS1("9", color="VIO")): load(R5)',
+        'with wire(LS1.no("9", color="VIO")): load(R5)',
         "with wire(R5): load(L1)",
     )
     assert findings(text) == []
@@ -246,7 +246,7 @@ def test_a_relay_with_several_contacts_leaves_a_bare_row_in_doubt() -> None:
     assert of_names(text) == (
         "bare-family",
         "K2 names 2 NO contacts",
-        "name one by its position or its numbers: K2.ch[1] is 31..34 and K2.ch[2] is 41..44",
+        "name one by its position or its numbers: K2.ch[1].no is 31..34 and K2.ch[2].no is 41..44",
     )
 
 
@@ -308,7 +308,7 @@ def test_the_io_list_names_the_relay_as_the_page_does() -> None:
 def test_the_field_list_names_the_relay_as_the_page_does() -> None:
     text = drawing(
         f'{MODULE}\n{NAMES}\nwith Location("Field"): LS1 = LimitSwitch("LS1")',
-        "with wire(LS1): load(R5)",
+        "with wire(LS1.no): load(R5)",
         "with wire(R5): load(L1)",
     )
     assert [row[6] for row in field_list(built(text)) if row[4] == "R5-8:5"] == ["R5"]
@@ -900,14 +900,14 @@ def test_feed_takes_the_contact_of_a_relay_and_not_its_name() -> None:
     ("contact", "hint"),
     [
         (
-            '~K2.ch["31..34"]',
-            'write K2.ch["31..34"], or ~K2.ch["31..32"] for its normally closed side',
+            'K2.ch["31..34"].nc',
+            'write K2.ch["31..34"].no, or K2.ch["31..32"].nc for its normally closed side',
         ),
         (
             'K2.ch["41..42"]',
-            'write ~K2.ch["41..42"], or K2.ch["41..44"] for its normally open side',
+            'write K2.ch["41..42"].nc, or K2.ch["41..44"].no for its normally open side',
         ),
-        ('K2.ch["34..31"]', 'write K2.ch["31..34"]'),
+        ('K2.ch["34..31"]', 'write K2.ch["31..34"].no'),
     ],
 )
 def test_a_hint_with_the_numbers_of_a_contact_names_the_relay(contact: str, hint: str) -> None:
@@ -969,11 +969,7 @@ def test_the_only_relay_of_a_module_can_have_its_tag() -> None:
     ("written", "label", "hint"),
     [
         ("R5.nope", "R5 has no part 'nope'", "use R5.coil or R5.ch"),
-        (
-            "R5.nc",
-            "R5 has no part 'nc'",
-            "R5 has no normally closed side; use a contact with an NC side",
-        ),
+        ("R5.no", "R5 has no part 'no'", "write R5 for the normally open contact"),
         (
             'R5.pin("5", P)',
             "R5 is a relay of R5-8, and .pin() is for the module",

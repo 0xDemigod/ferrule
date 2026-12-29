@@ -105,7 +105,7 @@ from ferrule.model import (
     RetApart,
 )
 from ferrule.numbering import lock_nodes, name_points
-from ferrule.parts import Contact, is_contact_set
+from ferrule.parts import is_contact_set
 from ferrule.places import wire_places
 from ferrule.project import DeviceRec, Element, PinDecl, Point, RecordedProject
 from ferrule.screws import Screws, without_screws
@@ -214,7 +214,8 @@ class _Resolver:
             for name in decl.pins
         }
         idle = self._idle_contacts(standing)
-        hosts, spare = self._mounted_alone(standing, spared, idle)
+        open_sides = self._open_sides(standing, spared)
+        hosts, spare = self._mounted_alone(standing, spared, idle, open_sides)
         connected -= hosts
         # A lead that no wire lands on is wired only by its mount, such as the second of two
         # parallel leads on a bank that a sensor's plug also sits on.
@@ -222,7 +223,7 @@ class _Resolver:
         # Without the jumpers that types add, mounting can leave more pins alone, such as
         # the pins under an overload whose single-phase jumper is its only wire.
         _, spare_alone = self._mounted_alone(
-            [c for c in standing if c.kind != "jumper"], spared, idle
+            [c for c in standing if c.kind != "jumper"], spared, idle, open_sides
         )
         reached = {n for c in drawn if c.kind not in ("join", "jumper") for n in (c.a, c.b)}
         drawn_to = wired & (reached | col.ports) - spare_alone
@@ -256,7 +257,7 @@ class _Resolver:
         model.wire_of = wire_of
         model.lead_of, model.crowded = self.landed, self.crowded
         name_points(model)
-        model.spares = _spares(model, idle | self.idle_leads)
+        model.spares = _spares(model, idle | self.idle_leads | open_sides)
         pick(model)
         chain(model)
         model.places = wire_places(model)
@@ -602,7 +603,11 @@ class _Resolver:
         return rec.tag, list(rec.pins).index(pin)
 
     def _mounted_alone(
-        self, standing: list[Connection], spared: Container[int], idle: set[int]
+        self,
+        standing: list[Connection],
+        spared: Container[int],
+        idle: set[int],
+        open_sides: set[int],
     ) -> tuple[set[int], set[int]]:
         """Return two sets of pins that mounting joins and that reach no circuit.
 
@@ -621,12 +626,12 @@ class _Resolver:
         pins of the devices mounted on it.
 
         The pins are spare when `.spare()` names one of them, when a device
-        type declares one spare, when one is on the unused side of a
-        changeover contact, or when one is a connector pin with nothing
-        plugged into it (`Collected.empty`), or a flying lead of a pre-made
-        cable that no wire lands on (`_wires`). Mounting and the `Joins` of a
-        mounted device carry this to the other pins, even when that device
-        is also a host.
+        type declares one spare, when one is in *open_sides*
+        (`_open_sides`), or when one is a connector
+        pin with nothing plugged into it (`Collected.empty`), or a flying
+        lead of a pre-made cable that no wire lands on (`_wires`). Mounting
+        and the `Joins` of a mounted device carry this to the other pins,
+        even when that device is also a host.
         The `Joins` of a device that is mounted nowhere does not. So a mounted
         device changes no finding of a host whose `Joins` has no wire. The
         pins are spare too when a mounted device's pole leads from them past
@@ -659,7 +664,6 @@ class _Resolver:
         )
         wired = {uf.find(n) for c in standing if c.kind not in inside for n in (c.a, c.b)}
         wired |= {uf.find(n) for n in col.ports}
-        open_sides = _open_sides(self.project, col)
         declared = {
             n.index
             for n in self.nodes
@@ -828,6 +832,52 @@ class _Resolver:
             if len(kept) == len(own):
                 return idle
             own = kept
+
+    def _open_sides(self, standing: list[Connection], spared: Container[int]) -> set[int]:
+        """Return the pins of each side of a contact that needs no wire, because the other side is in use.
+
+        A side is in use when a wire, a `.pin()` or a port is on a pin of its
+        own, or on what that pin is mounted on or joined to. Then all its
+        pins need a wire. A common that both sides share is no pin of their
+        own, and neither is a pin that the device joins to the other side.
+        When neither side has a wire on such a pin, the side that a row
+        names is in use. When nothing is on a contact of a selector switch,
+        `.spare("hand")` covers its other side too, because the declaration
+        doesn't list that side. On any other contact, `.spare()` on one side
+        says that the other one is in use, so its open pins stay a finding.
+        """
+        col = self.col
+        uf = UnionFind(self.joined, [c for c in standing if c.kind in _TIES])
+        wired = {uf.find(n) for c in standing if c.kind not in _TIES for n in (c.a, c.b)}
+        wired |= {uf.find(n) for n in col.ports}
+        feeds = {id(el) for el in col.feeds}
+        rows = [el for el in (*col.uses, *col.starts) if id(el) not in feeds]
+        named = {(id(el.device), el.part, el.nc) for el in rows}
+        fed = {(id(el.device), el.part, el.nc) for el in col.feeds}
+        found: set[int] = set()
+        for rec in self.project.devices:
+            for pair in rec.contact_pairs():
+                pins = [{col.pin(rec, name) for name in half.pins} for half in pair]
+                roots = [{uf.find(n) for n in side} for side in pins]
+                own = [
+                    {n for n in side if uf.find(n) not in other}
+                    for side, other in zip(pins, reversed(roots), strict=True)
+                ]
+                names = [(id(rec), half.part, half.nc) for half in pair]
+                turned = pair[0].part != pair[1].part
+                bare = turned and not any(uf.find(n) in wired for n in pins[0] | pins[1])
+                # `power()` says which side of a changeover contact is used, and `feed()` can
+                # name either one, because it lands on the common.
+                for used in (
+                    [any(uf.find(n) in wired for n in side) for side in own],
+                    [name in named for name in names],
+                    [name in fed for name in names],
+                    [bare and all(n in spared for n in side) for side in pins],
+                ):
+                    if any(used):
+                        found.update(*(side for side, on in zip(own, used, strict=True) if not on))
+                        break
+        return found
 
     def _hooked_up(self, ends: set[int], rows: Iterable[Element], uf: UnionFind) -> set[int]:
         """Return the ids of the devices that a row names or that a wire reaches.
@@ -1630,38 +1680,13 @@ def _spread(
     return groups
 
 
-def _open_sides(project: RecordedProject, col: Collected) -> set[int]:
-    """Return the pins of each changeover contact on the side that no row uses."""
-    open_sides: set[int] = set()
-    feeds = {id(el) for el in col.feeds}
-    through = [el for el in col.uses if id(el) not in feeds]
-    used_sides = {(id(el.device), el.part, el.nc) for el in [*through, *col.starts]}
-    # A feed() lands on the common of a changeover contact, and power() says which
-    # side is used. With no power() on the part, the side that feed() names counts.
-    chosen = {(rec_id, part_name) for rec_id, part_name, _ in used_sides}
-    used_sides |= {
-        (id(el.device), el.part, el.nc)
-        for el in col.feeds
-        if (id(el.device), el.part) not in chosen
-    }
-    for rec_id, part_name, nc in used_sides:
-        rec = next(d for d in project.devices if id(d) == rec_id)
-        part = rec.parts.get(part_name or "")
-        if isinstance(part, Contact) and part.poles and part.nc:
-            used = {p.name for pole in (part.nc if nc else part.poles) for p in pole}
-            other = {p.name for pole in (part.poles if nc else part.nc) for p in pole}
-            open_sides.update(col.pin(rec, name) for name in other - used)
-    return open_sides
-
-
 def _spares(model: Model, idle: set[int]) -> list[NodeId]:
     """Return the ids of the pins left with no wire on purpose, in device and pin order.
 
     A pin that only a join inside its device connects is a spare, and so
-    is each pin of *idle* (`_idle_contacts`).
+    is each pin of *idle*, the contacts and the sides that nothing uses.
     """
     col = model.collected
-    other_sides = _open_sides(model.project, col) | idle
     declared = {id(d.device) for d in model.project.spare_decls}
     spares: list[NodeId] = []
     for rec in model.project.devices:
@@ -1673,6 +1698,6 @@ def _spares(model: Model, idle: set[int]) -> list[NodeId]:
                 continue
             joined = node in model.connected
             spare = pin.spare or node in col.empty
-            if joined or node in model.spared or spare or node in other_sides:
+            if joined or node in model.spared or spare or node in idle:
                 spares.append(model.id(node))
     return spares

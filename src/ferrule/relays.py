@@ -4,12 +4,12 @@
     R5, R6, R7, R8 = module.relays
 
     with wire(PLC1.y[1]): load(R5)
-    with wire(R5, ~OL1.trip): load(C1)
+    with wire(R5, OL1.trip.nc): load(C1)
 
 A module holds several relays and has one tag. `relays=` gives each relay a
 name of its own, in the order of the module. A row then writes a relay as it
 writes one with a tag of its own: `load(R5)` is the coil, `wire(R5)` the NO
-contact and `~R5` the NC one. The page prints the name at both.
+contact and `R5.nc` the NC one. The page prints the name at both.
 
 The module stays one part, and its screws keep its tag: the wire list prints
 `R5-8:5`. Its pins are declared on it, `module.pin("1..4", DC_0V)`. The names
@@ -48,7 +48,8 @@ from ferrule.device import (
     _and,
     _marks,
     leave_out,
-    side_hint,
+    no_hint,
+    relay_part,
     spoiled,
     stands_in,
 )
@@ -57,7 +58,15 @@ from ferrule.hints import Code, Hint, Named, Words, is_name, py_name, spread
 from ferrule.markings import Places
 from ferrule.mount import Mounting, pair
 from ferrule.names import unpacking
-from ferrule.project import DeviceRec, RecordedProject, Relay, RelaysRead
+from ferrule.project import (
+    ContactSide,
+    DeviceRec,
+    RecordedProject,
+    Relay,
+    RelaysRead,
+    SideWord,
+    family_of,
+)
 from ferrule.quantities import Wrong, shown
 
 # What a file that writes its own type of relay module imports from this module.
@@ -117,7 +126,8 @@ class RelayRef(Ref):
 
     A row reads it as it reads a relay with a tag of its own. It means the
     coil in `load()`. In `wire()` and `power()` it means the only NO
-    contact, or with `~` the only NC one. In `feed()` it means no part, so
+    contact, or with `.nc` the only NC one, and `R5.no` a side of the only
+    changeover contact. In `feed()` it means no part, so
     the row writes `R5.ch`. `R5.coil` and `R5.ch` name the parts of the
     relay, and `R5.ch[2]` the second contact of a relay that has several.
 
@@ -135,10 +145,10 @@ class RelayRef(Ref):
         device: Device | Places,
         relay: Relay,
         labels: tuple[str, ...] = (),
-        nc: bool = False,
+        side: SideWord | None = None,
         details: Details = NONE_STATED,
     ) -> None:
-        super().__init__(device, None, labels, nc, details=details)
+        super().__init__(device, None, labels, side, details=details)
         self.relay = relay
 
     def __call__(
@@ -150,11 +160,17 @@ class RelayRef(Ref):
     ) -> RelayRef:
         """Label the wire that leaves the relay's contact: `R5("17")`, or `R5("17", color="VIO")`."""
         numbers, stated = _marks(self, labels, color, gauge, kind)
-        return RelayRef(self.device, self.relay, numbers, self._nc, stated)
+        copy = RelayRef(self.device, self.relay, numbers, self._side, stated)
+        return self._of(copy, called=True)
 
-    def __invert__(self) -> RelayRef:
-        """Use the normally closed side of the relay's contact."""
-        return RelayRef(self.device, self.relay, self.labels, not self._nc, self.details)
+    def _with(self, side: SideWord) -> RelayRef:
+        return self._of(RelayRef(self.device, self.relay, self.labels, side, self.details))
+
+    def _meant(self) -> Sequence[ContactSide]:
+        return self.relay.contacts()
+
+    def _no_side(self) -> Ref:
+        return self._part("no")
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_") or name in (*Ref.__slots__, "relay"):
@@ -170,36 +186,41 @@ class RelayRef(Ref):
         leave_out(current(), [*args, *points, *keywords.values()])
         return found
 
-    @property
-    def plain(self) -> bool:
-        """Whether this is the relay itself, with no `~`, no wire number and no detail."""
-        return not (self._nc or self.labels or self.details)
-
     @stands_in
     def _part(self, name: str) -> Ref:
         """Return the part that `R5.ch` names, or raise UnknownName."""
         relay, rec, parts = self.relay, self.device._rec, self.relay.parts
+        if self._side and name in map(family_of, parts):
+            raise UnknownName(
+                "unknown-part",
+                where(),
+                f"{self.text} has no part {name!r}",
+                self._moved_hint(relay.code, name, relay.contacts(name)),
+                token=name,
+            )
         same = [ref for ref in relay.refs if (ref.part or "").split("[")[0] == name]
         one = same[0] if len(same) == 1 else None
         if relay.contacts(name):
             part = None if one is None else one.part
             found = ContactRef(
-                self.device, name, part, self.labels, self._nc, details=self.details, relay=relay
+                self.device, name, part, self.labels, self._side, details=self.details, relay=relay
             )
             return found if one is None else one._of(found)
         if one is not None:
-            return one._of(Ref(self.device, one.part, self.labels, self._nc, details=self.details))
+            return one._of(
+                Ref(self.device, one.part, self.labels, self._side, details=self.details)
+            )
         if not parts:
             # A later line took the relay off the module, as a second `.mount()` of it does.
             # With this note, `report_relays()` is sure to have a finding for it.
             rec.reads.append(RelaysRead(where(), len(rec.coils), explained=rec.mount_lost))
             return STAND_IN  # ty: ignore[invalid-explicit-return]
-        if name in ("no", "nc"):
+        if name == "no" and not self._side:
             raise UnknownName(
                 "unknown-part",
                 where(),
                 f"{relay.name} has no part {name!r}",
-                side_hint(relay.contacts(None), name, relay.name),
+                no_hint(self, relay.contacts(None), relay.name, relay_part(relay, "wire", False)),
                 token=name,
             )
         if name in ("pin", "spare", "mount"):
@@ -238,8 +259,8 @@ class RelayRef(Ref):
         )
 
     @property
-    def text(self) -> str:
-        return ("~" if self._nc else "") + self.relay.text
+    def plain_text(self) -> str:
+        return self.relay.text
 
     @property
     def plain_code(self) -> Code:

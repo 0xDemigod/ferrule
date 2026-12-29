@@ -40,7 +40,7 @@ class BuiltPoint:
     `origin` says where the name came from:
 
     - `"rail"`: a Rail, or a supply output labeled with its name.
-    - `"inline"`: a number written in a row, such as `LS1("1")`.
+    - `"inline"`: a number written in a row, such as `PB1("1")`.
     - `"lock"`: an entry in `ferrule.lock`.
     - `"derived"`: a number that this build gave the point.
 
@@ -448,12 +448,13 @@ class BuiltPartRef:
       device that has no default part. A finding reports that.
       For the part of a block mounted on M1, `device` is "M1" and `part` is
       the name that rows use on M1, such as "aux[2]".
-    - `text` is the name that the row uses, such as `~OL1.trip`, or
+    - `text` is the name that the row uses, such as `OL1.trip.nc`, or
       `M1.aux[2]` for the part of a block that is mounted on M1.
     - `written` is the text in the source, such as `DC_24V` for
       `PWS1.pos("24vdc")`. It is None when the recorder can't read the
       source.
-    - `nc` is True when the row writes `~`.
+    - `nc` is True when the row writes `.nc`. `mark` is the side as the row
+      writes it: ".nc", ".no" or nothing.
     - `labels` are the wire numbers or supply names that the row writes on
       the part, one for each line.
     - `screw` is the pin that the row names in brackets, such as "X1" for
@@ -465,7 +466,7 @@ class BuiltPartRef:
       points.
       - A Through part in a `wire()` header, or one that a `power()` starts
         from, lists the line pin and then the load pin of each pole that
-        the line runs through. `~OL1.trip` gives
+        the line runs through. `OL1.trip.nc` gives
         `((OL1:95, point), (OL1:96, point))` for its one line.
       - A load or an input that a row ends on lists the pin of each input.
         On a load, the line of each input then lists all the load's Return
@@ -490,6 +491,7 @@ class BuiltPartRef:
     screw: str | None = None
     terminal: str | None = None
     pins: tuple[tuple[BuiltPinAt, ...], ...] = ()
+    mark: str = ""
     kind: Literal["part"] = field(default="part", init=False)
 
 
@@ -712,7 +714,9 @@ class BuiltSheet:
     gives it. Otherwise it is "derived". The build gives each sheet
     without `number=` one more than the sheet before it, in source order.
     If the first sheet has no `number=`, it is sheet 2, because sheet 1 is
-    the drawing index.
+    the drawing index. No two sheets have one number: when the file gives two
+    sheets the same one, the build gives one of them a free number, with the
+    origin "derived".
     `title` is None when the title is not text. A finding reports that.
     `show` lists the tags of the strips, cables and devices that `show=` places on
     the sheet. `marks` holds the tag and the place of each device in it.
@@ -738,7 +742,7 @@ class BuiltPin:
     out. `target` is the point that the entry names. It is None when the
     entry names something that is not a point. A finding reports that.
     It is an "and" `BuiltBranches` for an odd return, such as
-    `.pin("X2", And(~K1, DC_0V))`: the contacts, then the point after them.
+    `.pin("X2", And(K1.nc, DC_0V))`: the contacts, then the point after them.
     `jumpered` is True for `jumpered=True`.
     """
 
@@ -1630,7 +1634,7 @@ BOX = "box"
 
 @dataclass(frozen=True)
 class OddReturn:
-    """The odd return of one Return pin, as in `LT1.pin("X2", And(~K1, DC_0V))`.
+    """The odd return of one Return pin, as in `LT1.pin("X2", And(K1.nc, DC_0V))`.
 
     `items` holds what the pin writes before the point, in order.
     `contacts` holds the part references in `items`, in the same order.

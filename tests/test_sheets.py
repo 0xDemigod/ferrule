@@ -37,6 +37,7 @@ from ferrule.built import (
     BuiltWindow,
     _plain,
 )
+from ferrule.grid.page import package
 from ferrule.ids import NodeId, PinId, RailId, WireId
 from ferrule.project import RecordedProject
 
@@ -132,7 +133,7 @@ TUMBLER_SHEETS = [
                             ['wire(LS2("2"), cbl1[4])', ["sense(PLC1.x[2])"]],
                         ],
                     ],
-                    ['wire(R4.contact("3"))', ["sense(PLC1.x[3])"]],
+                    ['wire(R4.contact.no("3"))', ["sense(PLC1.x[3])"]],
                     ['wire(LS4("4"))', ["sense(PLC1.x[4])"]],
                     ['wire(C1.aux("5"))', ["sense(PLC1.x[5])"]],
                     ['wire(C2.aux("6"))', ["sense(PLC1.x[6])"]],
@@ -165,8 +166,8 @@ TUMBLER_SHEETS = [
             [
                 "power(TB3.A, ret=TB3.B)",
                 [
-                    ['wire(R5("13"), ~OL1.trip("17"))', ["load(C1)"]],
-                    ['wire(R6("14"), ~OL2.trip("18"))', ["load(C2)"]],
+                    ['wire(R5("13"), OL1.trip.nc("17"))', ["load(C1)"]],
+                    ['wire(R6("14"), OL2.trip.nc("18"))', ["load(C2)"]],
                     ['wire(R7("15")) as CALL_HEAT', []],
                 ],
             ],
@@ -197,7 +198,7 @@ TUMBLER_SHEETS = [
                         [
                             "load(R4.coil)",
                             [
-                                'wire(MTR2.speed("25"), TB4[3], ~TS1("26"), TB4[4], cbl1[5], ~TS2)',
+                                'wire(MTR2.speed("25"), TB4[3], TS1.nc("26"), TB4[4], cbl1[5], TS2.nc)',
                                 ["load(R3.call)"],
                             ],
                         ],
@@ -352,7 +353,7 @@ def test_a_screw_that_a_power_of_another_sheet_names_is_drawn_on_that_sheet(
     text = f"""{HEAD}
 with Sheet("A"):
     with power(P, ret=N1):
-        with wire(LS1): load(R1)
+        with wire(LS1.no): load(R1)
 with Sheet("B"):
     with power({screw}, ret=N1): load(R2)
 """
@@ -539,10 +540,10 @@ def test_a_pin_on_an_as_point_is_listed_in_that_points_row(tmp_path: Path) -> No
         + """\
 with Sheet("S1"):
     with power(L1):
-        with wire(LS1, LS2): load(C1)
+        with wire(LS1.no, LS2.no): load(C1)
 with Sheet("S2"):
     with power(N):
-        with wire(~OL1.trip) as C1_RET: ...
+        with wire(OL1.trip.nc) as C1_RET: ...
     C1.pin(Return, C1_RET)
 """,
         "panel.py",
@@ -571,7 +572,7 @@ def test_or_and_and_lines_keep_their_shape(tmp_path: Path) -> None:
 with Sheet("S"):
     with power(L1, ret=N):
         comment("Run")
-        with wire(Or(LS1, And(LS2, LS3)), ~OL1.trip): load(C1)
+        with wire(Or(LS1.no, And(LS2.no, LS3.no)), OL1.trip.nc): load(C1)
     with power(L1, L1, L1):
         with wire(TB1[1, 2, 3]): feed(C1.poles)
 """,
@@ -579,7 +580,10 @@ with Sheet("S"):
     )
     blocks = [shape(b) for b in built.sheets[0].blocks]
     assert blocks == [
-        ["power(L1, ret=N)", [["wire(Or(LS1, And(LS2, LS3)), ~OL1.trip)", ["load(C1)"]]]],
+        [
+            "power(L1, ret=N)",
+            [["wire(Or(LS1.no, And(LS2.no, LS3.no)), OL1.trip.nc)", ["load(C1)"]]],
+        ],
         ["power(L1, L1, L1)", [["wire((TB1[1], TB1[2], TB1[3]))", ["feed(C1.poles)"]]]],
     ]
     row = built.sheets[0].blocks[0].body[0]
@@ -607,7 +611,7 @@ with MAIN:
     R1 = ControlRelay("R1").spare("contact")
 with Sheet("A"{a}):
     with power(L1, ret=N):
-        with wire(LS1): load(R1)
+        with wire(LS1.no): load(R1)
 with Sheet("B"{b}):
     ...
 with Sheet("C"{c}):
@@ -635,10 +639,10 @@ def test_sheets_without_number_count_up_from_the_sheet_before(
 
 
 def test_a_derived_sheet_number_that_another_sheet_states_is_reported(tmp_path: Path) -> None:
-    # A takes 2, and B states 2 too. C counts on from B, to 3.
+    # A takes 2, and B states 2 too. C counts on from B, to 3. B keeps the 2, so A gets a free 4.
     _, built = build_text(tmp_path, SHEETS.format(a="", b=", number=2", c=""), "panel.py")
     assert [(s.number, s.origin) for s in built.sheets] == [
-        (2, "derived"),
+        (4, "derived"),
         (2, "stated"),
         (3, "derived"),
     ]
@@ -646,10 +650,13 @@ def test_a_derived_sheet_number_that_another_sheet_states_is_reported(tmp_path: 
     assert finding.code == "sheet-number"
     assert finding.level == "error"
     assert [(f.where.line, f.label) for f in finding.frames] == [
-        (8, "without number=, this sheet is 2"),
-        (11, "'B' is 2 too"),
+        (8, "without number=, this sheet would be 2"),
+        (11, "'B' is 2"),
     ]
-    assert finding.hint == "give one of these sheets a number= that no other sheet has"
+    assert (
+        finding.hint
+        == "give one of these sheets a number= that no other sheet has. Until then, this sheet gets a free number"
+    )
 
 
 def test_a_derived_sheet_number_that_a_later_sheet_states_is_reported(tmp_path: Path) -> None:
@@ -659,15 +666,18 @@ def test_a_derived_sheet_number_that_a_later_sheet_states_is_reported(tmp_path: 
     built = ferrule.build(ferrule.record(path))
     assert [(s.number, s.origin) for s in built.sheets] == [
         (5, "stated"),
-        (6, "derived"),
+        (7, "derived"),
         (6, "stated"),
     ]
     (finding,) = built.findings
     assert [(f.where.line, f.label) for f in finding.frames] == [
-        (11, "without number=, this sheet is 6"),
-        (13, "'C' is 6 too"),
+        (11, "without number=, this sheet would be 6"),
+        (13, "'C' is 6"),
     ]
-    assert finding.hint == "give one of these sheets a number= that no other sheet has"
+    assert (
+        finding.hint
+        == "give one of these sheets a number= that no other sheet has. Until then, this sheet gets a free number"
+    )
 
 
 def test_two_sheets_without_number_that_clash_give_one_finding_on_the_later(
@@ -677,14 +687,14 @@ def test_two_sheets_without_number_that_clash_give_one_finding_on_the_later(
     text = SHEETS.format(a="", b="", c=", number=2") + 'with Sheet("D"):\n    ...\n'
     _, built = build_text(tmp_path, text, "panel.py")
     assert [(s.number, s.origin) for s in built.sheets] == [
-        (2, "derived"),
+        (4, "derived"),
         (3, "derived"),
         (2, "stated"),
-        (3, "derived"),
+        (5, "derived"),
     ]
     assert [[(f.where.line, f.label) for f in found.frames] for found in built.findings] == [
-        [(8, "without number=, this sheet is 2"), (13, "'C' is 2 too")],
-        [(15, "without number=, this sheet is 3"), (11, "'B' is 3 too")],
+        [(8, "without number=, this sheet would be 2"), (13, "'C' is 2")],
+        [(15, "without number=, this sheet would be 3"), (11, "'B' is 3")],
     ]
 
 
@@ -727,13 +737,13 @@ def test_a_wrong_sheet_number_counts_up_and_can_clash(tmp_path: Path) -> None:
     path.write_text(SHEETS.format(a=", number=0", b=", number=2", c=""), encoding="utf-8")
     built = ferrule.build(ferrule.record(path))
     assert [(s.number, s.origin) for s in built.sheets] == [
-        (2, "derived"),
+        (4, "derived"),
         (2, "stated"),
         (3, "derived"),
     ]
     assert [(f.code, f.where.line, f.frames[0].label) for f in built.findings] == [
         ("sheet-number", 8, "0 is not a sheet number"),
-        ("sheet-number", 8, "without number=, this sheet is 2"),
+        ("sheet-number", 8, "without number=, this sheet would be 2"),
     ]
 
 
@@ -768,7 +778,34 @@ def test_a_sheet_number_that_is_not_a_whole_number_from_2_is_reported(
     ]
 
 
-def test_a_sheet_number_stated_twice_is_reported_and_kept_on_both(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "numbers",
+    [("", ", number=2", ""), (", number=5", "", ", number=5"), (", number=3",) * 3],
+    ids=["a counted one", "a stated one", "all three"],
+)
+def test_the_pages_draw_when_sheets_share_a_number(
+    tmp_path: Path, numbers: tuple[str, str, str]
+) -> None:
+    """One sheet has rows, one a strip, one a cable, and ferrule adds the Devices sheet."""
+    a, b, c = numbers
+    text = SHEETS.replace(
+        'with Sheet("A"',
+        """    TB = Strip("TB", A=Terminals(2)).spare()
+    LT1 = PilotLight("LT1").pin("X1", L1).pin("X2", N)
+W1 = Cable("W1", cores=["BK"], ends=(MAIN, Location("Field"))).spare("BK")
+with Sheet("A\"""",
+    )
+    text = text.format(a=a, b=f"{b}, show=[TB]", c=f"{c}, show=[W1]")
+    path = tmp_path / "panel.py"
+    path.write_text(text, encoding="utf-8")
+    built = ferrule.build(ferrule.record(path))
+    assert "sheet-number" in {f.code for f in built.findings}
+    pages = package(built).pages
+    assert sorted(page.title for page in pages) == ["A", "B", "C", "Devices"]
+    assert len({page.number for page in pages}) == 4
+
+
+def test_a_sheet_number_stated_twice_is_reported_and_each_sheet_draws(tmp_path: Path) -> None:
     path = tmp_path / "panel.py"
     path.write_text(SHEETS.format(a=", number=5", b="", c=", number=5"), encoding="utf-8")
     project = ferrule.record(path)
@@ -778,13 +815,18 @@ def test_a_sheet_number_stated_twice_is_reported_and_kept_on_both(tmp_path: Path
         (13, "sheet 5 is stated twice"),
         (8, "'A' states it first"),
     ]
-    assert finding.hint == "give each sheet its own number, or leave number= out"
+    assert (
+        finding.hint
+        == "give each sheet its own number, or leave number= out. Until then, this sheet gets a free number"
+    )
     built = ferrule.build(project)
     assert [(s.number, s.origin) for s in built.sheets] == [
         (5, "stated"),
         (6, "derived"),
-        (5, "stated"),
+        (7, "derived"),
     ]
+    pages = [(page.number, page.title) for page in package(built).pages]
+    assert pages == [(5, "A"), (6, "B"), (7, "C")]
 
 
 CABLE = """\
@@ -891,7 +933,7 @@ def pins(built: BuiltProject, ref: BuiltItem | BuiltPower | BuiltRow | BuiltEnd)
 
 
 def test_each_part_in_a_row_lists_its_pins_and_their_points(built: BuiltProject) -> None:
-    # Control: with wire(R5("13"), ~OL1.trip("17")): load(C1)
+    # Control: with wire(R5("13"), OL1.trip.nc("17")): load(C1)
     row = find_row(built, line("with wire(R5("))
     contact, trip = row.items
     assert pins(built, contact) == [[("R5-8:13", "24vac-A"), ("R5-8:9", "13")]]
@@ -936,11 +978,11 @@ with Location("Main"):
     R1 = ControlRelay("R1").spare("contact")
 with Sheet("S"):
     with power(P):
-        with wire(LS1("1")) as SET: ...
-        with wire(LS2("2")) as RESET: ...
+        with wire(LS1.no("1")) as SET: ...
+        with wire(LS2.no("2")) as RESET: ...
     with power(SET, RESET): load(K1)
     with power(P, ret=N):
-        with wire(LS3("3")): load(R1)
+        with wire(LS3.no("3")): load(R1)
 """
 
 
@@ -975,7 +1017,7 @@ L2, L3 = Rail.supply("L2", "L3", volts="480vac")
 with Sheet("S"):
     with power(L1, L2, L3): load(PWS1)
     with power(N):
-        with wire(LS1) as EARTHY: ...
+        with wire(LS1.no) as EARTHY: ...
 PWS1.pin(Earth, EARTHY)
 """,
         "panel.py",
@@ -997,7 +1039,7 @@ def test_a_block_that_nothing_uses_gets_device_unused(tmp_path: Path, show: str)
     PWS1 = PowerSupply("PWS1", phases=3)
 with Sheet("S"{show}):
     with power(L1, ret=N):
-        with wire(LS1, LS2): load(C1)
+        with wire(LS1.no, LS2.no): load(C1)
 """,
         "panel.py",
     )
@@ -1013,7 +1055,7 @@ with Sheet("A"):
     with power(L1, L2, L3): load(PWS1)
 with Sheet("B"{b}):
     with power(L1, ret=N):
-        with wire(LS1): load(C1)
+        with wire(LS1.no): load(C1)
 with Sheet("C"{c}):
     ...
 """
@@ -1229,7 +1271,7 @@ def test_a_strip_lists_its_banks_combs_and_terminals(tmp_path: Path) -> None:
     TB = Strip("TB", P=Bank(2), J=Comb(), Q=Bank(2), T=Terminals(2))
 with Sheet("S"):
     with power(L1, ret=N):
-        with wire(TB.P, LS1, TB[5]): load(R1)
+        with wire(TB.P, LS1.no, TB[5]): load(R1)
 """,
         "panel.py",
     )
@@ -1263,7 +1305,7 @@ with MAIN:
     TB1 = Strip("TB1", T=Terminals(2), P=Bank(3))
 with Sheet("S"):
     with power(L1, ret=N):
-        with wire(TB1.P, LS1): load(R1)
+        with wire(TB1.P, LS1.no): load(R1)
         with wire(TB1.P): load(R2)
 """,
         "panel.py",
@@ -1317,8 +1359,8 @@ with MAIN:
 with Sheet("S"):
     # A comb feeds bank P from Q, and bank S from T. No row feeds bank U.
     with power(L1, ret=N):
-        with wire(LS3): feed(TB1.Q)
-        with wire(LS4): feed(TB1.T)
+        with wire(LS3.no): feed(TB1.Q)
+        with wire(LS4.no): feed(TB1.T)
 """
 
 
@@ -1329,8 +1371,8 @@ with Sheet("S"):
             # A power() source.
             """\
     with power(TB1.P, ret=N):
-        with wire(LS1): load(R1)
-        with wire(LS2): load(R2)
+        with wire(LS1.no): load(R1)
+        with wire(LS2.no): load(R2)
 """,
             ["P"],
         ),
@@ -1345,8 +1387,8 @@ with Sheet("S"):
             # ret=.
             """\
     with power(L1, ret=TB1.P):
-        with wire(LS1): load(R1)
-        with wire(LS2): load(R2)
+        with wire(LS1.no): load(R1)
+        with wire(LS2.no): load(R2)
 """,
             ["P"],
         ),
@@ -1367,7 +1409,7 @@ R1.pin("A2", N)
             # An Or that joins its branches onto a bank.
             """\
     with power(L1, ret=N):
-        with wire(Or(And(LS1, TB1.P), And(LS2, TB1.S))): load(R1)
+        with wire(Or(And(LS1.no, TB1.P), And(LS2.no, TB1.S))): load(R1)
 """,
             ["P", "S"],
         ),
@@ -1375,7 +1417,7 @@ R1.pin("A2", N)
             # An Or whose branches end on a named terminal of the bank and on the bank whole.
             """\
     with power(L1, ret=N):
-        with wire(Or(And(LS1, TB1[19]), And(LS2, TB1.U)), LS5): load(R1)
+        with wire(Or(And(LS1.no, TB1[19]), And(LS2.no, TB1.U)), LS5.no): load(R1)
 """,
             ["U"],
         ),
@@ -1383,7 +1425,7 @@ R1.pin("A2", N)
             # The same, with the branches the other way round.
             """\
     with power(L1, ret=N):
-        with wire(Or(And(LS2, TB1.U), And(LS1, TB1[19])), LS5): load(R1)
+        with wire(Or(And(LS2.no, TB1.U), And(LS1.no, TB1[19])), LS5.no): load(R1)
 """,
             ["U"],
         ),
@@ -1391,7 +1433,7 @@ R1.pin("A2", N)
             # The same, with a load straight after the Or.
             """\
     with power(L1, ret=N):
-        with wire(Or(And(LS1, TB1[19]), And(LS2, TB1.U))): load(R1)
+        with wire(Or(And(LS1.no, TB1[19]), And(LS2.no, TB1.U))): load(R1)
 """,
             ["U"],
         ),
@@ -1451,7 +1493,7 @@ def test_a_full_bank_lists_the_bank_for_each_wire_that_got_no_terminal(tmp_path:
     path.write_text(
         ONE_BANK.replace("SIZE", "1")
         + """\
-        with wire(TB1.P, LS1): load(R1)
+        with wire(TB1.P, LS1.no): load(R1)
         with wire(TB1.P): load(R2)
         with wire(TB1.P): load(R3)
 """,
@@ -1475,8 +1517,8 @@ def test_a_bank_lists_the_wires_that_leave_through_its_rows_as_point(tmp_path: P
         + """\
         with wire(TB1.P) as FED: ...
     with power(FED, ret=N):
-        with wire(LS1): load(R1)
-        with wire(LS2): load(R2)
+        with wire(LS1.no): load(R1)
+        with wire(LS2.no): load(R2)
 """,
         encoding="utf-8",
     )
@@ -1499,8 +1541,8 @@ PIN_TARGET = (
     R2 = ControlRelay("R2").spare("contact")
 with Sheet("S"):
     with power(L1, ret=N):
-        with wire(LS1, LS2): load(C1)
-        with wire(LS1): load(R1)
+        with wire(LS1.no, LS2.no): load(C1)
+        with wire(LS1.no): load(R1)
 R2.pin(Return, N)
 R2.pin("A1", {target})
 """
@@ -1535,7 +1577,7 @@ CBL1 = Cable("CBL1", {cable}, cores=2, ends=(MAIN, FIELD))
 with MAIN:
     R1 = ControlRelay("R1", {device}).spare("contact")
 with FIELD:
-    LS1 = LimitSwitch("LS1", leads={{"in": {lead}}})
+    LS1 = Pushbutton("LS1", contacts="NO", leads={{"in": {lead}}})
 with Sheet({title}):
     with power(P, ret=N):
         comment({comment})
@@ -1655,7 +1697,7 @@ with MAIN:
     R1 = ControlRelay({device}).spare("contact")
     TB1 = Strip({strip}, T=Terminals(2))
 with FIELD:
-    LS1 = LimitSwitch("LS1", leads={{{lead}: "RED"}})
+    LS1 = Pushbutton("LS1", contacts="NO", leads={{{lead}: "RED"}})
 with Sheet("S"):
     with power(P, ret=N):
         with wire(TB1[1], CBL1[1], LS1, CBL1[2]): load(R1)
@@ -1798,7 +1840,7 @@ def test_an_or_names_the_point_that_each_line_leaves_it_on(tmp_path: Path) -> No
         JOINS
         + """\
     with power(P, ret=N1):
-        with wire(Or(LS1, LS2), LS3): load(R1)
+        with wire(Or(LS1.no, LS2.no), LS3.no): load(R1)
 """,
         "panel.py",
     )
@@ -1821,7 +1863,7 @@ def test_an_or_inside_a_branch_names_the_point_of_the_or_that_joins_its_terminal
         JOINS
         + """\
     with power(P, ret=N1):
-        with wire(Or(LS1, And(LS2, Or(TB[1], TB[2]))), LS3): load(R1)
+        with wire(Or(LS1.no, And(LS2.no, Or(TB[1], TB[2]))), LS3.no): load(R1)
 """,
         "panel.py",
     )
@@ -1840,7 +1882,7 @@ def test_an_or_names_no_point_for_a_line_that_only_a_left_out_branch_brings(
         JOINS
         + """\
     with power(P, ret=N1):
-        with wire(LS2) as X2: load(R2)
+        with wire(LS2.no) as X2: load(R2)
     with power(P, ret=N1):
         with wire(Or(X2, CB2)): load(R1)
 """,
@@ -1861,7 +1903,7 @@ def test_an_or_inside_a_bypassing_branch_names_no_point(tmp_path: Path) -> None:
         JOINS
         + """\
     with power(P, ret=N1):
-        with wire(Or(LS1, Or(TB[1], TB[2])), LS3): load(R1)
+        with wire(Or(LS1.no, Or(TB[1], TB[2])), LS3.no): load(R1)
 """,
         "panel.py",
     )
@@ -1887,7 +1929,7 @@ with Location("Main"):
     TB = Strip("TB", T=Terminals(6, wires=4))
 with Sheet("S"):
     with power(P, ret=N1):
-        with wire(LS1, Or(LS2, And(CB3, Or(TB[1, 2, 3], TB[4, 5, 6])))): load(R1)
+        with wire(LS1.no, Or(LS2.no, And(CB3, Or(TB[1, 2, 3], TB[4, 5, 6])))): load(R1)
 """,
         "panel.py",
     )

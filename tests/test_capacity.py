@@ -361,7 +361,7 @@ def test_a_load_through_a_contact_and_a_terminal_counts_on_its_output(tmp_path: 
         "with power(DC_24V, ret=DC_0V):\n"
         "    with wire(PLC1.y[1]):\n"
         "        load(SV1)\n"
-        "        with wire(LS1, TB[1]): load(SV2)"
+        "        with wire(LS1.no, TB[1]): load(SV2)"
     )
     built = build(tmp_path, devices, sheet)
     # SV2 counts whether LS1 is open or closed, because every load counts as on at once.
@@ -387,7 +387,7 @@ ONLY_SV1 = BuiltCurrent("y[1]", 0.05, ("SV1.coil",), ())
 # names no symbol, and a disconnect.
 FEEDERS = {
     "fuse": 'FD1 = Fuse("FD1")',
-    "e-stop": 'FD1 = LimitSwitch("FD1")',
+    "e-stop": 'FD1 = Pushbutton("FD1", contacts="NO")',
     "fuse-type-without-a-symbol": (
         'class PlainFuse(Device):\n    path = Through("1", "2")\nFD1 = PlainFuse("FD1")'
     ),
@@ -407,7 +407,7 @@ def test_a_hand_contact_fed_from_another_point_adds_no_load(tmp_path: Path, feed
     sheet = (
         "with power(DC_24V, ret=DC_0V):\n"
         "    with wire(FD1) as F1: load(SV2)\n"
-        "    with wire(Or(PLC1.y[1], And(F1, LS1))): load(SV1)"
+        "    with wire(Or(PLC1.y[1], And(F1, LS1.no))): load(SV1)"
     )
     built = build(tmp_path, devices, sheet)
     assert rounded(group(built, "PLC1", "outputs").currents[0]) == ONLY_SV1
@@ -450,7 +450,7 @@ def test_a_path_back_to_the_outputs_own_common_adds_no_load(tmp_path: Path, feed
         "with power(DC_24V, ret=DC_0V):\n"
         "    with wire(FD1) as F1: load(SV2)\n"
         "with power(F1, ret=DC_0V):\n"
-        "    with wire(Or(PLC1.y[1], LS1)): load(SV1)"
+        "    with wire(Or(PLC1.y[1], LS1.no)): load(SV1)"
     )
     built = build(tmp_path, devices, sheet)
     assert rounded(group(built, "PLC1", "outputs").currents[0]) == ONLY_SV1
@@ -558,7 +558,7 @@ def test_the_order_of_rows_and_declarations_changes_no_current(tmp_path: Path) -
     ]
     rows = [
         "with power(DC_24V, ret=DC_0V):\n    with wire(PLC1.y[1]): load(SV1)",
-        "with power(DC_24V, ret=DC_0V):\n    with wire(PLC1.y[1], LS1): load(SV4)",
+        "with power(DC_24V, ret=DC_0V):\n    with wire(PLC1.y[1], LS1.no): load(SV4)",
         "with power(DC_24V, ret=DC_0V):\n    with wire(CD1.a): load(SV2)",
         "with power(DC_24V, ret=DC_0V):\n    with wire(CD1.b): load(SV3)",
     ]
@@ -638,6 +638,7 @@ NO_PIN_TYPES = {
         '    path = Through("1", "2")\n'
         'SW1 = Part("SW1", ma=20)',
         "SW1.path",
+        "SW1",
     ),
     "prox with no Supply pin": (
         "class Part(Device):\n"
@@ -646,6 +647,7 @@ NO_PIN_TYPES = {
         '    ret = Return("BU")\n'
         'SW1 = Part("SW1", ma=20).pin("BU", DC_0V)',
         "SW1.path",
+        "SW1",
     ),
     "contact with a draw": (
         "class Part(Device):\n"
@@ -654,16 +656,17 @@ NO_PIN_TYPES = {
         '    ret = Return("R")\n'
         'SW1 = Part("SW1", ma=20).pin("R", DC_0V).spare("NC")',
         "SW1.co",
+        "SW1.no",
     ),
 }
 
 
-@pytest.mark.parametrize("devices, listed", NO_PIN_TYPES.values(), ids=NO_PIN_TYPES)
+@pytest.mark.parametrize("devices, listed, item", NO_PIN_TYPES.values(), ids=NO_PIN_TYPES)
 def test_a_part_with_a_draw_and_no_pin_to_count_it_through_is_listed(
-    tmp_path: Path, devices: str, listed: str
+    tmp_path: Path, devices: str, listed: str, item: str
 ) -> None:
     devices = f'{PLC}\nSV1 = GasValve("SV1", ma=50)\n{devices}'
-    sheet = "with power(DC_24V, ret=DC_0V):\n    with wire(PLC1.y[1], SW1): load(SV1)"
+    sheet = f"with power(DC_24V, ret=DC_0V):\n    with wire(PLC1.y[1], {item}): load(SV1)"
     built = build(tmp_path, devices, sheet)
     text = f"{listed}: no pin to count its draw through"
     outputs = group(built, "PLC1", "outputs")

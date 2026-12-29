@@ -23,12 +23,12 @@ import ferrule
 
 # The contacts that each position of a device closes.
 MOVERS: dict[str, list[list[str]]] = {
-    **{f"LS{n}": [[], [f"LS{n}"]] for n in range(1, 9)},
+    **{f"LS{n}": [[], [f"LS{n}.no"]] for n in range(1, 9)},
     "S1": [["S1.hand"], ["S1.auto"]],
     "S2": [["S2.hand[1]", "S2.hand[2]"], ["S2.auto"]],
-    "K1": [["~K1.contact[2]"], ["K1.contact[1]", "K1.contact[3]", "K1.contact[4]"]],
-    "K2": [["~K2.contact[2]", "~K2.contact[3]"], ["K2.contact[1]"]],
-    "K3": [["~K3.contact[2]", "~K3.contact[3]"], ["K3.contact[1]"]],
+    "K1": [["K1.contact[2].nc"], ["K1.contact[1]", "K1.contact[3]", "K1.contact[4]"]],
+    "K2": [["K2.contact[2].nc", "K2.contact[3].nc"], ["K2.contact[1]"]],
+    "K3": [["K3.contact[2].nc", "K3.contact[3].nc"], ["K3.contact[1]"]],
 }
 # How a row ends at each place, and the name of the place in a finding.
 ENDS = {
@@ -76,7 +76,7 @@ def drawing(seed: int) -> tuple[list[str], list[Way], list[str]]:
             if kind < 0.15 and "TB" in end and pinned:
                 used.append(tag := pinned.pop())
                 rows.append(f'{tag}.pin("13", {start}).pin("14", {end[5:-1]})')
-                ways.append((start, [tag], ENDS[end]))
+                ways.append((start, [f"{tag}.no"], ENDS[end]))
             elif kind < 0.3 and throws:
                 for supply, contact in zip(("P", "P2"), pick.choice(throws), strict=True):
                     free.remove(contact)

@@ -27,6 +27,7 @@ import tokenize
 import weakref
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 from types import CodeType, FrameType
 from typing import Any
 
@@ -58,6 +59,37 @@ class _Source:
     calls: dict[_Span, ast.Call] = field(default_factory=dict)
     calls_end: dict[tuple[Any, Any], ast.Call] = field(default_factory=dict)
     calls_at: defaultdict[int, list[ast.Call]] = field(default_factory=_by_line)
+    tree: ast.Module | None = None
+
+    @cached_property
+    def parents(self) -> dict[ast.AST, ast.AST]:
+        """The node that holds each node of the file."""
+        nodes = ast.walk(self.tree) if self.tree is not None else ()
+        return {child: node for node in nodes for child in ast.iter_child_nodes(node)}
+
+    @cached_property
+    def spans(self) -> dict[_Span, ast.expr | ast.stmt]:
+        """The innermost node that has each span."""
+        # An inner node comes after the node that holds it, so it wins when both have one span.
+        return {_span(n): n for n in self.parents if isinstance(n, ast.expr | ast.stmt)}
+
+
+@dataclass(frozen=True)
+class Asked:
+    """Where a file asks whether something is true, such as `start and estop.nc`.
+
+    `ops` holds `ast.And`, `ast.Or` and `ast.Not` for each of these words in
+    the expression. `test` is True for the test of an `if`, a `while` or a
+    comprehension, which loses nothing. `named` is what the names in the
+    expression mean, and `call` is the name of the call that the expression
+    is an item of, or the keyword that it is for, such as `ret=`. When the source can't be read, only `at` is known.
+    """
+
+    at: Where
+    ops: frozenset[type[ast.AST]] = frozenset()
+    test: bool = False
+    named: tuple[Any, ...] = ()
+    call: str = ""
 
 
 @dataclass(frozen=True)
@@ -222,7 +254,7 @@ def unpacking(frame: FrameType) -> tuple[int, bool] | None:
 
 
 def receiver_text(project: RecordedProject, frame: FrameType) -> str | None:
-    """Return what the file writes the `~`, the call or the index on that *frame* is running.
+    """Return what the file writes the `~`, dot, call or index on that *frame* is running.
 
     Return None when the source can't be read or the expression has several lines.
     """
@@ -234,7 +266,7 @@ def receiver_text(project: RecordedProject, frame: FrameType) -> str | None:
     text = source.lines[line - 1][col - 1 : col - 1 + length]
     call = source.calls_end.get((positions[index][1], positions[index][3]))
     node: ast.expr | None = None
-    if call is not None and not text.startswith("~"):
+    if call is not None and not text.startswith(("~", "not ", "not(")):
         # Python 3.12 and later give the call of `TB1.P("7")` a span that starts at `P`.
         return ast.get_source_segment(source.text, call.func)
     try:
@@ -242,10 +274,266 @@ def receiver_text(project: RecordedProject, frame: FrameType) -> str | None:
     except SyntaxError:
         return None
     match node:
-        case ast.UnaryOp(operand=on) | ast.Subscript(value=on):
+        case ast.UnaryOp(operand=on) | ast.Subscript(value=on) | ast.Attribute(value=on):
             return ast.get_source_segment(text, on)
         case _:
             return None
+
+
+@dataclass(frozen=True)
+class Call:
+    """A call that writes a wire number and details, as the file writes it: `("7", gauge="14 AWG")`."""
+
+    args: tuple[str, ...] = ()
+    keywords: tuple[tuple[str | None, str], ...] = ()
+
+    def __str__(self) -> str:
+        words = [f"**{text}" if name is None else f"{name}={text}" for name, text in self.keywords]
+        return f"({', '.join([*self.args, *words])})"
+
+    def then(self, later: Call) -> Call:
+        """Return the one call that writes what this call and a *later* one after it write."""
+        stated = {name for name, _ in later.keywords if name is not None}
+        kept = tuple(pair for pair in self.keywords if pair[0] not in stated)
+        args = later.args if later.args or not later.keywords else self.args
+        return Call(args, kept + later.keywords)
+
+
+def read_call(text: str) -> Call | None:
+    """Return the call that *text* is, such as `("5")`, or None when it is empty."""
+    if not text:
+        return None
+    node = ast.parse(f"_{text}", mode="eval").body
+    assert isinstance(node, ast.Call)
+    return _call_of(node, f"_{text}")
+
+
+def _call_of(node: ast.Call, text: str) -> Call:
+    return Call(
+        tuple(_segment(text, arg) for arg in node.args),
+        tuple((word.arg, _segment(text, word.value)) for word in node.keywords),
+    )
+
+
+def _segment(text: str, node: ast.AST) -> str:
+    """Return what *text* writes for *node*, on one line."""
+    found = ast.get_source_segment(text, node)
+    return ast.unparse(node) if found is None or "\n" in found else found
+
+
+@dataclass(frozen=True)
+class Running:
+    """The dot, the index, the `~` or the `not` that a file is running, and what is around it.
+
+    While the `.nc` of `relays[0].nc("5")` runs, `text` is `relays[0]`, at
+    the place `at`. `own` is `.nc`, and `after` is the call that follows.
+    `index` is an index between them, as in `C1.nc.aux[2]("5")`.
+    """
+
+    text: str
+    at: Where
+    own: str
+    index: str = ""
+    after: Call | None = None
+
+
+def running(project: RecordedProject, frame: FrameType) -> Running | None:
+    """Return the dot, the index, the `~` or the `not` that *frame* runs, or None if it can't be read."""
+    if (found := _position(project, frame)) is None:
+        return None
+    source, positions, place = found
+    node = source.spans.get(positions[place])
+    match node:
+        case ast.Attribute(value=on, attr=name):
+            own = f".{name}"
+        case ast.Subscript(value=on, slice=item):
+            own = f"[{_segment(source.text, item)}]"
+        case ast.UnaryOp(operand=on):
+            own = ""
+        case _:
+            return None
+    index, after = "", None
+    while True:
+        match parent := source.parents[node]:
+            case ast.Call(func=func) if func is node:
+                call = _call_of(parent, source.text)
+                after = call if after is None else after.then(call)
+            case ast.Subscript(value=value, slice=item) if value is node and not index + str(
+                after or ""
+            ):
+                index = f"[{_segment(source.text, item)}]"
+            case _:
+                break
+        node = parent
+    text = ast.get_source_segment(source.text, on) or ""
+    return Running(text, node_where(source, frame.f_code.co_filename, on), own, index, after)
+
+
+def truth_test(project: RecordedProject, frame: FrameType) -> Asked | None:
+    """Return the expression whose truth *frame* asks for, or None when it can't be read."""
+    if (found := _position(project, frame)) is None:
+        return None
+    source, positions, index = found
+    if (node := source.spans.get(positions[index])) is None:
+        return None
+    # Python 3.11 gives the span of the whole `if`, and later versions that of the test.
+    test = isinstance(node, _TESTS)
+    node = getattr(node, "test", node)
+    while _word(parent := source.parents[node]):
+        node = parent
+    held = (getattr(parent, "test", None), getattr(parent, "guard", None))
+    test = test or node in (*held, *getattr(parent, "ifs", ()))
+    assert isinstance(node, ast.expr)
+    ops, left = set(), [node]
+    for one in left:
+        if word := _word(one):
+            ops.add(type(word))
+            left += [each for each in ast.iter_child_nodes(one) if isinstance(each, ast.expr)]
+    names = [one.id for one in ast.walk(node) if isinstance(one, ast.Name)]
+    named = tuple(frame.f_locals.get(name, frame.f_globals.get(name)) for name in names)
+    at = node_where(source, frame.f_code.co_filename, node)
+    call = _func_name(parent) if isinstance(parent, ast.Call) else None
+    if isinstance(parent, ast.keyword):
+        call = f"{parent.arg}="
+    return Asked(at, frozenset(ops), test, named, call or "")
+
+
+_TESTS = (
+    *(ast.If, ast.While, ast.IfExp, ast.Assert),
+    *(ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp),
+)
+
+
+def _word(node: ast.AST) -> ast.boolop | ast.Not | None:
+    """Return the `and`, the `or` or the `not` that *node* is, or None."""
+    if isinstance(node, ast.BoolOp):
+        return node.op
+    return node.op if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not) else None
+
+
+@dataclass(frozen=True)
+class RowName:
+    """How a file writes a contact, without its side.
+
+    `C1.aux[2].nc("5")` has the name `C1.aux[2]` and the call `("5")`. `ends`
+    is the column after the name.
+    """
+
+    name: str
+    call: Call | None
+    ends: int
+
+    def with_side(self, side: str) -> str:
+        """Return the contact as a row writes it with *side*: `.nc`, `.no` or nothing."""
+        return f"{self.name}{side}{self.call or ''}"
+
+
+def row_name(
+    text: str | None, at: Where, *, sided: bool, labeled: bool, called: Where | None
+) -> RowName | None:
+    """Return the name of a contact in *text*, which the file writes at *at*, or None.
+
+    A hint can write another side or part in *text* only when *text* names
+    the contact and nothing else. So it is a name with dots and indexes, and
+    at most one call at its end. The call is the one at *called*, which
+    writes the wire number and the details of the contact. *sided* and
+    *labeled* say whether the contact has a side, and a number or a detail.
+    When *text* doesn't show one that the contact has, a variable has it.
+    The result is then None, and the hint names the contact from its device.
+    """
+    if (found := _contact_name(text or "")) is None:
+        return None
+    name, call, marked, ends, call_ends = found
+    if marked != sided or (call is not None) != labeled:
+        return None
+    # A place covers the first line of its code only. So a call that goes on over more lines
+    # ends, as *at* does, at the end of that line.
+    over = len(text or "") > at.length
+    end = at.end if over else (at.file, at.line, at.col + call_ends)
+    if call is not None and (called is None or called.end != end):
+        return None
+    return RowName(name, call, at.col + ends)
+
+
+def is_marked(text: str | None) -> bool:
+    """Say whether *text* writes a side of a contact, `.nc` or `.no`, or a `~` or a `not` before it."""
+    try:
+        node = ast.parse(text or "", mode="eval").body
+    except SyntaxError:
+        return False
+    while isinstance(node, ast.Attribute | ast.Subscript | ast.Call):
+        if isinstance(node, ast.Attribute) and node.attr in ("nc", "no"):
+            return True
+        node = node.func if isinstance(node, ast.Call) else node.value
+    return isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert | ast.Not)
+
+
+def without_side(text: str) -> str:
+    """Return *text* without the `.nc`, `.no`, `~` or `not` of the contact that it names, if it names one."""
+    found = _contact_name(text)
+    return text if found is None else f"{found[0]}{found[1] or ''}"
+
+
+def with_part(name: str, family: str | None, spot: str) -> str | None:
+    """Return *name*, which names a contact, with *spot* in place of its last part: `mode.off_auto`.
+
+    *spot* is the dot and the name, such as ".off_auto", and *family* the part
+    that *name* ends in. It is None when *name* names a device alone. Return
+    None when *name* ends in anything else, as a variable for the part does.
+    """
+    if family is None:
+        return name + spot
+    node = ast.parse(name, mode="eval").body
+    if isinstance(node, ast.Subscript):
+        node = node.value
+    if not isinstance(node, ast.Attribute) or node.attr != family:
+        return None
+    return f"{ast.get_source_segment(name, node.value)}{spot}"
+
+
+def _contact_name(text: str) -> tuple[str, Call | None, bool, int, int] | None:
+    """Return the name of the contact that *text* writes, its last call, and if it has a mark.
+
+    A mark is `.nc`, `.no`, `~` or `not`. The last two items are the columns
+    in *text* where the name and the call end. The second one means nothing
+    when the call ends on a later line. Return None when *text* is anything
+    but a name on one line, with dots, indexes, marks and one call after them.
+    """
+    try:
+        node = ast.parse(text, mode="eval").body
+    except SyntaxError:
+        return None
+    after: list[str] = []
+    call: ast.Call | None = None
+    top: ast.expr | None = None
+    marked = False
+    while not isinstance(node, ast.Name):
+        match node:
+            case ast.UnaryOp(op=ast.Invert() | ast.Not(), operand=on) if not marked and not after:
+                marked = True
+            case ast.Attribute(value=on, attr="nc" | "no"):
+                marked = True
+            case ast.Attribute(value=on, attr=name):
+                after.append(f".{name}")
+                top = top or node
+            case ast.Subscript(value=on, slice=index) if not any(
+                isinstance(each, ast.Call | ast.NamedExpr) for each in ast.walk(index)
+            ):
+                after.append(f"[{_segment(text, index)}]")
+                top = top or node
+            case ast.Call(func=on) if call is None and not after:
+                call = node
+            case _:
+                return None
+        node = on
+    if (top or node).end_lineno != 1:
+        return None
+    ends = [
+        0 if each is None else len(text.encode()[: each.end_col_offset].decode())
+        for each in (top or node, call)
+    ]
+    name = "".join([node.id, *reversed(after)])
+    return name, None if call is None else _call_of(call, text), marked, ends[0], ends[1]
 
 
 def span(project: RecordedProject, frame: FrameType) -> tuple[int, int, int] | None:
@@ -359,7 +647,7 @@ def _func_name(call: ast.Call) -> str | None:
     return None
 
 
-def _span(node: ast.expr) -> _Span:
+def _span(node: ast.expr | ast.stmt) -> _Span:
     return (node.lineno, node.end_lineno, node.col_offset, node.end_col_offset)
 
 
@@ -379,7 +667,7 @@ def _source(project: RecordedProject, filename: str, frame: FrameType) -> _Sourc
         except SyntaxError:
             tree = None
     if tree is not None:
-        source = _Source(text)
+        source = _Source(text, tree=tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.With | ast.AsyncWith):
                 source.statements[

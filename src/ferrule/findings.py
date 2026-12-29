@@ -61,6 +61,16 @@ class Where:
     col: int = 0
     length: int = 0
 
+    @property
+    def end(self) -> tuple[str, int, int]:
+        """The file, the line and the column after the place."""
+        return self.file, self.line, self.col + self.length
+
+    def holds(self, other: Where) -> bool:
+        """Say whether *other* starts inside this place, on the same line."""
+        same = (self.file, self.line) == (other.file, other.line)
+        return same and self.col <= other.col < self.col + self.length
+
     def __str__(self) -> str:
         return location(self, _name)
 
@@ -257,7 +267,7 @@ class StandIn:
     """What the drawing gets in place of a name that a finding reports, such as `R1.coyl`.
 
     A dot, an index, a call or a `~` on it returns it again, so a row such as
-    `~R1.coyl("5")` adds no second finding. A row, `power()`, `ret=`,
+    `R1.coyl.nc("5")` adds no second finding. A row, `power()`, `ret=`,
     `.pin()`, `.spare()` or `.mount()` that holds one records nothing,
     because the recorder can't tell which pin the drawing means.
 

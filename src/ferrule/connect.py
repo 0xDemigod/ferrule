@@ -775,7 +775,7 @@ class _Collector:
             self._report(
                 "unknown-part",
                 site(el.where, f"{used.tag} adds its parts to {on.tag}"),
-                hint=Hint("write ", Code("~" if el.nc else "", rec.part_code(el.part))),
+                hint=Hint("write ", Code(rec.part_code(el.part), rec.side_mark(el.part, el.nc))),
             )
         return rec.parts.get(el.part)
 
@@ -872,9 +872,12 @@ class _Collector:
         A row uses each pole of the side except the ones with both pins in
         `.spare()`. When every pole is spare, the row and the `.spare()`
         contradict each other. The row then uses them all, and
-        `spare-connected` reports their pins.
+        `spare-connected` reports their pins. A part that is no contact has
+        no `.no` side.
         """
         rec = el.device
+        if el.no and not part.contact:
+            return []
         every = self._poles(rec, part, el.nc)
         used = [
             pole for pole in every if any((id(rec), pin.name) not in self.spared for pin in pole)
@@ -927,6 +930,8 @@ class _Collector:
         passed = {(id(el.device), el.part, el.nc) for el in self.out.uses}
         unfed = Counter((id(el.device), el.part, el.nc) for el in self.unfed)
         for el in self.unfed:
+            if (id(el.device), el.part) in self.project.sideless:
+                continue
             text = side_text(el)
             side = side_code(el.device, el.part or "", el.nc)
             part = el.device.parts.get(el.part or "")
@@ -1752,10 +1757,17 @@ class _Collector:
         return lines[0], named[0] if named else None
 
     def _fail(self, el: Element, part: Part | None, lines: list[_Line], count: int) -> list[_Line]:
-        """Mark the nodes around a part that could not be resolved, and return *count* dead lines."""
+        """Mark the nodes around a part that could not be resolved, and return *count* dead lines.
+
+        The other side of a contact is marked too, because a row can name the wrong side.
+        """
         self._unresolved(lines)
         if part is not None:
-            self._unresolved([self.out.pin(el.device, name) for name in part.pin_names])
+            pins = {*part.pin_names}
+            for pair in el.device.contact_pairs():
+                if el.part in {half.part for half in pair}:
+                    pins.update(*(half.pins for half in pair))
+            self._unresolved([self.out.pin(el.device, name) for name in sorted(pins)])
         return [None for _ in range(count)]
 
     def _mean(self, ep: Endpoint, el: Element, lines: list[_Line]) -> None:
@@ -1983,7 +1995,7 @@ class _Collector:
                 decl.what_at,
                 f"{rec.tag}:{names[0]} is not a Return pin, and contacts in .pin() switch a return",
                 "write the contacts in a row to switch any other pin, "
-                "such as with wire(~K1): load(LT1)",
+                "such as with wire(K1.nc): load(LT1)",
             )
         if problem is not None:
             code, at, message, hint = problem
@@ -2129,13 +2141,13 @@ def side_name(rec: DeviceRec, part: str, nc: bool) -> str:
         name = py_name(rec.tag)
     else:
         name = rec.part_text(part)
-    return ("~" if nc else "") + name
+    return name + rec.side_mark(part, nc)
 
 
 def side_code(rec: DeviceRec, part: str, nc: bool) -> Code:
     """Return one side of the Through part *part* of *rec*, as `side_name` writes it, in code."""
     whole = len(rec.parts) == 1 and rec.named_on is None and len(rec.names) < 2
-    return Code("~" if nc else "", rec.code if whole else rec.part_code(part))
+    return Code(rec.code if whole else rec.part_code(part), rec.side_mark(part, nc))
 
 
 # What a load with one pin and one `Return` pin takes (`Load.lands`).

@@ -39,8 +39,8 @@ with MAIN: CR1 = ControlRelay("CR1").spare("contact")
 with FIELD: LS1, LS2 = LimitSwitch("LS1"), LimitSwitch("LS2")
 with Sheet("S"):
     with power(L1, ret=N):
-        with wire(LS1): load(CR1)
-        with wire(LS2): load(CR1)
+        with wire(LS1.no): load(CR1)
+        with wire(LS2.no): load(CR1)
 """,
     ),
     (
@@ -108,7 +108,7 @@ with MAIN:
     PB1 = Pushbutton("PB1", contacts="NO")
     CR1 = ControlRelay("CR1")
 with Sheet("S"):
-    with power(L1, ret=N), wire(~PB1): load(CR1)
+    with power(L1, ret=N), wire(PB1.nc): load(CR1)
 """,
     ),
     (
@@ -128,7 +128,7 @@ with Sheet("S"):
         """\
 with MAIN: CR1 = ControlRelay("CR1")
 with Sheet("S"):
-    with power(~L1, ret=N): load(CR1)
+    with power(L1.nc, ret=N): load(CR1)
 """,
     ),
     (
@@ -147,7 +147,7 @@ with Sheet("S"):
 with MAIN: CR1 = ControlRelay("CR1")
 with FIELD: LS1 = LimitSwitch("LS1")
 with Sheet("S"):
-    with power(L1, ret=N), wire(LS1("7", color="ORNGE")): load(CR1)
+    with power(L1, ret=N), wire(LS1.no("7", color="ORNGE")): load(CR1)
 """,
     ),
     (
@@ -157,7 +157,7 @@ with Sheet("S"):
 with MAIN: CR1 = ControlRelay("CR1")
 with FIELD: LS1 = LimitSwitch("LS1", leads={"14": "ORNGE"})
 with Sheet("S"):
-    with power(L1, ret=N), wire(LS1("7")): load(CR1)
+    with power(L1, ret=N), wire(LS1.no("7")): load(CR1)
 """,
     ),
     (
@@ -474,8 +474,8 @@ with Sheet("S"):
     with power(L3, L2, L1), wire(M2.poles): feed(OL1.poles)
     with power(OL1.poles): load(MTR1)
     with power(L1, ret=N):
-        with wire(~M2.aux, ~OL1.trip): load(M1)
-        with wire(~M1.aux): load(M2)
+        with wire(M2.aux.nc, OL1.trip.nc): load(M1)
+        with wire(M1.aux.nc): load(M2)
 """,
     ),
     (
@@ -612,7 +612,7 @@ with MAIN:
 with FIELD: MTR1 = Motor("MTR1").pin(Earth, Rail.earth("PE"))
 with Sheet("S"):
     with power(L1, L2, L3), wire(M1): load(MTR1)
-    with power(L1, ret=N), wire(~M1): load(CR1)
+    with power(L1, ret=N), wire(M1.nc): load(CR1)
 """,
     ),
     (
@@ -634,7 +634,7 @@ with MAIN:
     ES1 = EStop("ES1", contacts="NC NC")
     CR1 = ControlRelay("CR1")
 with Sheet("S"):
-    with power(L1, ret=N), wire(~ES1): load(CR1)
+    with power(L1, ret=N), wire(ES1.nc): load(CR1)
 """,
     ),
     (
@@ -855,8 +855,8 @@ with MAIN:
     CR2 = ControlRelay("CR2")
 with Sheet("S"):
     with power(L1, ret=N):
-        with wire(LS1): load(CR1)
-        with wire(LS1): load(CR2)
+        with wire(LS1.no): load(CR1)
+        with wire(LS1.no): load(CR2)
 """,
     ),
     (
@@ -871,7 +871,7 @@ with MAIN:
     CR4 = ControlRelay("CR4")
     CR5 = ControlRelay("CR5")
 with Sheet("S"):
-    with power(L1, ret=N), wire(LS1):
+    with power(L1, ret=N), wire(LS1.no):
         for relay in (CR1, CR2, CR3, CR4, CR5): load(relay)
 """,
     ),
@@ -916,14 +916,50 @@ with Sheet("S"):
 """,
     ),
     (
-        "unknown-part",
-        "the closed side of a contact",
+        "contact-side",
+        "a contact with two sides, and no side named",
+        """\
+with MAIN:
+    CR1 = ControlRelay("CR1", contacts="DPDT")
+    CR2 = ControlRelay("CR2")
+with Sheet("S"):
+    with power(L1, ret=N), wire(CR1.contact[1]("5")): load(CR2)
+    with power(L1, ret=N): load(CR1)
+""",
+    ),
+    (
+        "side-spelling",
+        "a tilde on a contact",
         """\
 with MAIN:
     CR1 = ControlRelay("CR1", contacts="NC")
     CR2 = ControlRelay("CR2")
 with Sheet("S"):
-    with power(L1, ret=N), wire(CR1.contact.nc): load(CR2)
+    with power(L1, ret=N), wire(~CR1.contact): load(CR2)
+    with power(L1, ret=N): load(CR1)
+""",
+    ),
+    (
+        "side-spelling",
+        "the wire number before .nc",
+        """\
+with MAIN:
+    CR1 = ControlRelay("CR1", contacts="NC")
+    CR2 = ControlRelay("CR2")
+with Sheet("S"):
+    with power(L1, ret=N), wire(CR1("5").nc): load(CR2)
+    with power(L1, ret=N): load(CR1)
+""",
+    ),
+    (
+        "no-truth",
+        "not before a contact",
+        """\
+with MAIN:
+    CR1 = ControlRelay("CR1", contacts="NC")
+    CR2 = ControlRelay("CR2")
+with Sheet("S"):
+    with power(L1, ret=N), wire(not CR1.contact): load(CR2)
     with power(L1, ret=N): load(CR1)
 """,
     ),
@@ -949,7 +985,7 @@ with FIELD:
     LS1 = LimitSwitch("LS1")
     LS2 = LimitSwitch("LS2")
 with Sheet("S"):
-    with power(L1, ret=N), wire(Or(LS1, LS2), TB.A): load(CR1)
+    with power(L1, ret=N), wire(Or(LS1.no, LS2.no), TB.A): load(CR1)
 """,
     ),
     (
@@ -977,7 +1013,7 @@ with MAIN:
     LS2 = LimitSwitch("LS2")
     CR1 = ControlRelay("CR1")
 with Sheet("S"):
-    with power(L1, ret=N), wire(Or(And(TB[2], LS1), And(TB[2], LS2))): load(CR1)
+    with power(L1, ret=N), wire(Or(And(TB[2], LS1.no), And(TB[2], LS2.no))): load(CR1)
 """,
     ),
     (
@@ -998,7 +1034,7 @@ with MAIN:
     LS1 = LimitSwitch("LS1")
     CR1 = ControlRelay("CR1")
 with Sheet("S"):
-    with wire(LS1): load(CR1)
+    with wire(LS1.no): load(CR1)
 """,
     ),
     (
@@ -1010,7 +1046,7 @@ with MAIN:
     CR1 = ControlRelay("CR1")
 with Sheet("S"):
     with power(L1, ret=N):
-        wire(LS1); load(CR1)
+        wire(LS1.no); load(CR1)
 """,
     ),
     (
@@ -1078,15 +1114,15 @@ with Sheet("S"):
 """,
     ),
     (
-        "unknown-part",
-        "selector's other side",
+        "side-spelling",
+        "a side on a contact of a selector switch",
         """\
 with MAIN:
     CR1 = ControlRelay("CR1").spare("contact")
     SS1 = Selector("SS1", positions="HAND OFF AUTO", contacts="HAND AUTO")
 with Sheet("S"):
     with power(L1, ret=N):
-        with wire(SS1.off_auto): load(CR1)
+        with wire(SS1.hand.nc): load(CR1)
 """,
     ),
     (
@@ -1121,7 +1157,7 @@ with MAIN: SR1 = SafetyRelay("SR1").spare("supply", "S34", "S52", "out1", "out2"
 with FIELD:
     ES1 = EStop("ES1", contacts="NC NC")
 with Sheet("S"):
-    with power(SR1.s11), wire(~ES1.contact[1]): sense(SR1.s12)
+    with power(SR1.s11), wire(ES1.contact[1].nc): sense(SR1.s12)
     with power(SR1.s21): sense(SR1.s22)
 """,
     ),
@@ -1133,7 +1169,7 @@ with MAIN: SR1 = SafetyRelay("SR1").spare("supply", "S34", "S52", "out1", "out2"
 with FIELD:
     ES1 = EStop("ES1", contacts="NC NC").spare("contact[2]")
 with Sheet("S"):
-    with power(SR1.s11), wire(~ES1.contact[1]): sense(SR1.s12)
+    with power(SR1.s11), wire(ES1.contact[1].nc): sense(SR1.s12)
     with power(SR1.s21): sense(SR1.s22)
 """,
     ),
@@ -1145,7 +1181,7 @@ with MAIN: SR1 = SafetyRelay("SR1").spare("supply", "S34", "S52", "out1", "out2"
 with FIELD:
     ES1 = EStop("ES1", contacts="NC NC")
 with Sheet("S"):
-    with power(SR1.s11), wire(~ES1.contact[1], ~ES1.contact[2]): sense(SR1.s12)
+    with power(SR1.s11), wire(ES1.contact[1].nc, ES1.contact[2].nc): sense(SR1.s12)
     with power(SR1.s21): sense(SR1.s22)
 """,
     ),
@@ -1157,7 +1193,7 @@ with MAIN: SR1 = SafetyRelay("SR1").spare("supply", "S34", "S52", "out1", "out2"
 with FIELD:
     ES1 = EStop("ES1")
 with Sheet("S"):
-    with power(SR1.s11), wire(~ES1): sense(SR1.s12)
+    with power(SR1.s11), wire(ES1.nc): sense(SR1.s12)
     with power(SR1.s21): sense(SR1.s22)
 """,
     ),
@@ -1170,8 +1206,8 @@ with FIELD:
     ES1 = EStop("ES1", contacts="NC NC")
 with Sheet("S"):
     with power(SR1.s11):
-        with wire(~ES1.contact[1]): sense(SR1.s12)
-        with wire(~ES1.contact[2]): sense(SR1.s22)
+        with wire(ES1.contact[1].nc): sense(SR1.s12)
+        with wire(ES1.contact[2].nc): sense(SR1.s22)
 """,
     ),
     (
@@ -1183,8 +1219,8 @@ with FIELD:
     ES1 = EStop("ES1", contacts="NC NC")
 with Sheet("S"):
     with power(SR1.s11):
-        with wire(~ES1.contact[1]): sense(SR1.s12)
-        with wire(~ES1.contact[2]): sense(SR1.s22)
+        with wire(ES1.contact[1].nc): sense(SR1.s12)
+        with wire(ES1.contact[2].nc): sense(SR1.s22)
 """,
     ),
     (

@@ -17,7 +17,7 @@ text of that token. `place()` reads the line and finds the caret:
    on its line counts, such as an `as` name after a call. A keyword argument
    after the expression belongs to another call, so it doesn't count. When
    the expression is the second of two chained calls, as in
-   `LS1("1", gauge="14 AWG")(gauge="16 AWG")`, only the keywords of that
+   `PB1("1", gauge="14 AWG")(gauge="16 AWG")`, only the keywords of that
    call count. A copy before the expression never counts, so two findings
    about two places on one line keep two carets. If the expression spans
    several lines, the copy may be on a later line, and the frame moves to
@@ -175,8 +175,8 @@ def keys_twice(file: str, text: str, tree: ast.Module) -> list[Finding]:
     Two limits:
 
     - A key counts when it is made of constants, names, tuples, f-strings and
-      operators. An attribute, an index, a call, a `~` or a lambda can give
-      another object each time, so a key that has one never counts.
+      operators. An attribute such as `.nc`, an index, a call or a lambda can
+      give another object each time, so a key that has one never counts.
     - Keys are compared as the file writes them. A key written in two ways,
       such as `K` and `"14"`, is not found.
     """

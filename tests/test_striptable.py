@@ -65,8 +65,8 @@ with Sheet("Rows"{rows}):
     with power(M): feed(X2.A)
     with power(PE): feed(X2.PE)
     with power(X1.P, ret=M):
-        with wire(LS1("31"), X1["1.2"]): load(R1)
-        with wire(LS2("32"), X1["2.2"]): load(R2)
+        with wire(LS1.no("31"), X1["1.2"]): load(R1)
+        with wire(LS2.no("32"), X1["2.2"]): load(R2)
         with wire(X4[1]): load(H1)
     with power(L):
         with wire(X4[2]): load(R3)
@@ -648,7 +648,7 @@ with Sheet("Rows"):
     with power(P, M): feed((TB1.A, TB1.B))
     with power(TB1.A, ret=TB1.B):
         load(CR1)
-        with wire(CR1.contact[1]): load(H1)
+        with wire(CR1.contact[1].no): load(H1)
 """,
 }
 

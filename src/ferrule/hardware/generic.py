@@ -17,8 +17,8 @@ function: 3-4 for a NO contact and 1-2 for an NC contact. So "NO NC" is
 `AuxBlock` start at 5, so its "NO NC" is 53-54 and 61-62. A `ContactBlock`
 marks only the function digit. Once the block is mounted, the build prints
 its position on the operator in front of that digit. `FootSwitch` lists its
-contacts in `contacts=` too. `LimitSwitch` and
-`TempSwitch` have one contact, on 13-14 and on 11-12. A coil is A1-A2.
+contacts in `contacts=` too. `LimitSwitch` has an NO side on 13-14 and an NC
+side on 21-22. `TempSwitch` has one contact, on 11-12. A coil is A1-A2.
 
 A part class whose maker prints other numbers on the contacts writes a dict
 on its class line, from the two numbers of a contact to when it is closed:
@@ -26,8 +26,10 @@ on its class line, from the two numbers of a contact to when it is closed:
 and an NC that share a number are one changeover contact.
 
 A row names a contact by its position, `C1.aux[2]`, or by its numbers,
-`C1.aux["23..24"]`. `C1.aux` is the only NO contact, and `~C1.aux` the only
-NC one. With two of a kind, the row names one of them.
+`C1.aux["23..24"]`. `C1.aux` is the only NO contact, and `C1.aux.nc` the only
+NC one. With two of a kind, the row names one of them. A changeover contact
+is one contact with two sides, and a row says which: `CR1.contact[2].no` or
+`CR1.contact[2].nc`.
 
 `TimerRelay` and `TimerBlock` list their timed contacts in `timed=`. The
 function digits of a timed contact are 7-8 for NO, 5-6 for NC, and 5-6-8 for
@@ -35,7 +37,8 @@ a changeover contact.
 
 `Selector` lists the contacts of a selector switch in `contacts=` too, each
 by the position that closes it, such as `contacts="HAND AUTO"`. A row names
-a contact by that word, `SS1.hand`.
+each side of a contact by the positions that close it: `SS1.hand` and
+`SS1.off_auto`.
 
 The lamp of a `PilotLight` or an illuminated button is on X1-X2.
 
@@ -683,7 +686,7 @@ class AuxBlock(Device):
     You mount it on the contactor: `C1.mount(AuxBlock(aux="NO NC"))`. This
     block has 53-54 and 61-62, because the positions of a front block start
     at 5. Rows name its contacts on the contactor: `C1.aux` is the only NO
-    contact and `~C1.aux` the only NC one. By position, they are `C1.aux[5]`
+    contact and `C1.aux.nc` the only NC one. By position, they are `C1.aux[5]`
     and `C1.aux[6]`, however many contacts the contactor has of its own. If
     the contactor has a contact at position 5 too, a row can't write
     `C1.aux[5]`, and names each contact by its numbers: `C1.aux["53..54"]`.
@@ -712,7 +715,7 @@ class TimerBlock(Device):
     You mount it on the contactor, and state the delay once:
     `C1.mount(TimerBlock(on_delay="5 s"))`. The coil of the contactor starts
     the delay. Rows name the contacts on the contactor: `C1.timed` is the NO
-    contact and `~C1.timed` the NC one. The poles and the aux contacts of the
+    contact and `C1.timed.nc` the NC one. The poles and the aux contacts of the
     contactor still move at once.
 
     Without `timed=`, an on-delay block has NC 55-56 and NO 67-68, and an
@@ -765,8 +768,8 @@ class ControlRelay(Device):
 
     With no `contacts=`, it has one NO contact on 13-14, which rows name
     `CR1` or `CR1.contact`. `contacts="DPDT"` has the changeover contacts
-    11-12-14 and 21-22-24. `CR1.contact[2]` is the NO side of the second
-    one, and `~CR1.contact[2]` its NC side.
+    11-12-14 and 21-22-24. `CR1.contact[2].no` is the NO side of the second
+    one, and `CR1.contact[2].nc` its NC side.
 
     You can plug the relay into a socket: `ControlRelay("CR1").mount(RelaySocket())`.
     Its plug fits a face of kind "relay", and a socket is optional. An
@@ -843,13 +846,13 @@ class TimerRelay(Device):
     each timed contact and prints the delay at the coil.
 
     A row writes the timer as it writes a relay: `load(fan_timer)` is the
-    coil, `wire(fan_timer)` the NO side of the contact, and
-    `wire(~fan_timer)` the NC side. `timed=` lists the timed contacts, and
+    coil, `wire(fan_timer.no)` the NO side of the contact, and
+    `wire(fan_timer.nc)` the NC side. `timed=` lists the timed contacts, and
     without it the timer has one changeover contact on 15-16-18.
 
     `contacts=` lists the instant contacts, which move at once with the
     coil. Such a timer has two kinds of contact, so a row says which it
-    means: `TR1.timed` or `TR1.contact`. The instant contacts start at
+    means: `TR1.timed.no` or `TR1.contact.no`. The instant contacts start at
     position 2, so `contacts="SPDT"` is 21-22-24. If the timer has two timed
     contacts, position 2 is taken, so write the maker's numbers in a dict.
 
@@ -1088,7 +1091,7 @@ class SoftStarter(Device):
 # https://download.se.com/files?p_Doc_Ref=S1A1958600&p_enDocType=Instruction+sheet
 @dataclass(kw_only=True)
 class MonitoringRelay(Device):
-    """A phase monitor with a changeover contact. Use ~ for the 11-12 side.
+    """A phase monitor with a changeover contact. `.no` is the 11-14 side, and `.nc` the 11-12 side.
 
     The contact closes 11-14 while the phases are present and in the right
     order. It closes 11-12 on a fault, and when the relay has no power.
@@ -1139,9 +1142,9 @@ class SafetyRelay(Device):
 
         with power(SR1.s11):
             sense(SR1.s52)
-            with wire(~ES1.contact[1]):
+            with wire(ES1.contact[1].nc):
                 sense(SR1.s12)
-                with wire(PB2, ~K1.aux, ~K2.aux): sense(SR1.reset)
+                with wire(PB2, K1.aux.nc, K2.aux.nc): sense(SR1.reset)
 
     `volts=` is the voltage of the supply on A1 and A2. The type takes no
     rating for its contacts, so the build checks no load against one.
@@ -1299,7 +1302,7 @@ class AntiPluggingSwitch(SpeedSwitch):
     """A speed switch whose contact opens when the motor turns (SS1).
 
     It keeps the starter for the other direction off until the motor has
-    slowed down: `with power(P), wire(PB2, ~SS1): load(C2)`.
+    slowed down: `with power(P), wire(PB2, SS1.nc): load(C2)`.
     """
 
     contact = Contact(nc=("1", "2"), symbol="speed_switch", confirmed=False)
@@ -1346,25 +1349,29 @@ class FlowSwitch(Device):
 
 @dataclass(kw_only=True)
 class LimitSwitch(Device):
-    """A limit switch with one NO contact on 13-14, the standard marking of EN 50005."""
+    """A limit switch with an NO side on 13-14 and an NC side on 21-22, as EN 50005 marks them (LS1).
 
-    contact = Contact(no=("13", "14"), symbol="limit_switch")
+    A row says which side it uses, `LS1.no` or `LS1.nc`. The other side can
+    stay unwired, with no `.spare()`.
+
+    A switch with one side is a class of your own, and `labels` changes the
+    marking:
+    `class OneSide(LimitSwitch): contact = Contact(no=("13", "14"), symbol="limit_switch")`.
+    """
+
+    contact = Contact(no=("13", "14"), nc=("21", "22"), symbol="limit_switch")
 
 
 @dataclass(kw_only=True)
 class HeldLimitSwitch(LimitSwitch):
     """A limit switch that the machine holds in the position that the page draws (LS1).
 
-    It is wired as a `LimitSwitch`. The US symbol of its NO contact is drawn
-    closed, and that of an NC contact is drawn open. The IEC symbol is the
+    It is wired as a `LimitSwitch`. The US symbol of its NO side is drawn
+    closed, and that of its NC side is drawn open. The IEC symbol is the
     one of a `LimitSwitch`.
-
-    A switch with an NC contact is a class of your own:
-    `class HeldOpen(HeldLimitSwitch): contact = Contact(nc=("11", "12"),
-    symbol="limit_switch_held")`.
     """
 
-    contact = Contact(no=("13", "14"), symbol="limit_switch_held")
+    contact = Contact(no=("13", "14"), nc=("21", "22"), symbol="limit_switch_held")
 
 
 @dataclass(kw_only=True)
@@ -1372,7 +1379,7 @@ class FootSwitch(Device):
     """A foot switch, with the contacts that `contacts=` lists (FS1).
 
     With no `contacts=`, it has one NO contact on 13-14, which rows name
-    `FS1`. `contacts="NO NC"` has 13-14 and 21-22, and a row writes `~FS1`
+    `FS1`. `contacts="NO NC"` has 13-14 and 21-22, and a row writes `FS1.nc`
     for the NC contact.
     """
 
@@ -1405,7 +1412,7 @@ class Sensor(Device):
     output is a contact from the lead that it switches: BN for a PNP
     sensor, BU for an NPN sensor. `contacts` lists the outputs in order,
     BK first: "NO", "NC", or two words such as "NO NC". The first output is
-    `contact[1]`, which a bare `PX1` names in a row. A row writes `~PX1`
+    `contact[1]`, which a bare `PX1` names in a row. A row writes `PX1.nc`
     for an NC output. The second is `contact[2]`.
 
     A row through an output of a PNP sensor lands BU on the row's `ret=`.
@@ -1594,7 +1601,7 @@ class Sensor2W(Device):
 
     The sensor switches the current that its load draws, and takes its own
     power from the same two leads, so it is wired like a limit switch.
-    `contacts` is "NO" or "NC", and a row writes `~PX1` for an NC sensor.
+    `contacts` is "NO" or "NC", and a row writes `PX1.nc` for an NC sensor.
     `volts=` is the voltage that it runs on. The page cited above `Sensor`
     gives BN and BU for a 2-wire DC sensor only. A part whose leads have
     other colors, such as an AC sensor, maps them in `labels`.
@@ -1896,7 +1903,7 @@ class Pushbutton(_Operator):
 
     `contacts` lists the contacts in their physical order, such as "NO NC".
     Each is a part of the family `contact`. In a row, `PB1` is the only NO
-    contact and `~PB1` the only NC one. With two of a kind, the row names
+    contact and `PB1.nc` the only NC one. With two of a kind, the row names
     one by its position, `PB1.contact[2]`, or by its numbers. The k-th
     contact is marked by its position and its function, as EN 50013 marks
     it: NO on k3-k4 and NC on k1-k2. So `contacts="NO NC"` has 13-14 and
@@ -1938,8 +1945,8 @@ class EStop(_Operator):
     the declaration nor a class line writes `contacts`, it has one NC
     contact on 11-12 until a contact block is mounted on it. So
     `EStop("ES1").mount(ECX1030())` has only the block's contact, on 11-12.
-    A row writes `~ES1` for its only NC contact. With `contacts="NC NC"`,
-    rows write `~ES1.contact[1]` and `~ES1.contact[2]`. Contact blocks
+    A row writes `ES1.nc` for its only NC contact. With `contacts="NC NC"`,
+    rows write `ES1.contact[1].nc` and `ES1.contact[2].nc`. Contact blocks
     mounted on it draw the mushroom too.
     """
 
@@ -1958,18 +1965,22 @@ class Selector(Device):
     `hoa = Selector("SS1", "Pump", positions="HAND OFF AUTO", contacts="HAND AUTO")`.
     A row names a contact by that word, such as `hoa.hand`, and the page
     prints the word under the contact. A contact that closes in two
-    positions has both words, joined with an underscore: `contacts="HAND_AUTO"`
-    is `hoa.hand_auto`, and the page prints HAND AUTO.
+    positions has both words, in the order of `positions` and joined with an
+    underscore: `contacts="HAND_AUTO"` is `hoa.hand_auto`, and the page
+    prints HAND AUTO.
 
-    `~hoa.hand` is the NC contact on the HAND side. It is closed in every
-    position but HAND. The k-th contact is marked as a pushbutton's is: NO on
-    k3-k4 and NC on k1-k2. When the maker prints other numbers, write a dict
-    from the two numbers of each contact to the position that closes it:
+    Each contact also has a side that is closed in every other position, and
+    its name lists those: `hoa.off_auto` is the other side of `hoa.hand`. The
+    k-th contact is marked as a pushbutton's is, so `hoa.hand` is 13-14 and
+    `hoa.off_auto` is 11-12. When the maker prints other numbers, write a
+    dict from the two numbers of each contact to the position that closes it:
     `contacts={"13..14": "HAND", "21..22": "OFF_AUTO"}`. Such a contact has no
     other side.
 
     `contacts="HAND HAND"` lists two contacts that close in HAND. A row names
-    one by its place in the list, `hoa.hand[2]`.
+    one by its place in the list, `hoa.hand[2]`, or by its numbers,
+    `hoa.hand["23..24"]`. When one contact of the list and the other side of
+    another one have the same name, the plain name is the one of the list.
 
     `spring` lists the positions that the lever springs back from, such as
     `spring="HAND"`. The page prints them beside the tag. Without it, the

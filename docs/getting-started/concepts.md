@@ -129,14 +129,16 @@ A load with two pins can take both of its lines from the row, such as a 240 V he
 ```python
 with Sheet("Inputs"):
     with power(TB1.P, ret=DC_0V):
-        with wire(guard("101")) as GUARD_CLOSED:  sense(plc.x[1])
+        with wire(guard.no("101")) as GUARD_CLOSED:  sense(plc.x[1])
         comment("Box waiting at the stop")
-        with wire(photoeye, TB1[5]):              sense(plc.x[2])
+        with wire(photoeye, TB1[5]):                 sense(plc.x[2])
 ```
 
 `as` names the point at the end of the wire. `GUARD_CLOSED` is the wire between the guard switch and the PLC, and another row can start there, on this sheet or a later one.
 
-`guard("101")` gives that wire a number. Leave it out, and the build numbers the wire.
+The limit switch has a normally open side and a normally closed side. `guard.no` is the normally open one. Write `.no` or `.nc` for each contact that has both sides, such as that of an ice cube relay or an overload.
+
+`guard.no("101")` gives the wire a number. Leave it out, and the build numbers the wire.
 
 `comment()` describes the next row. The page prints it beside that row, and the I/O list prints it too. A `#` comment stays in your file.
 
@@ -165,7 +167,7 @@ A shop that uses black everywhere writes `"BLK"` for `power`, `ac_control` and `
 
 For a supply with other colors, state them where you declare it, such as `color="BRN,GRY"`. The list has one color for each line, in order, and the neutral comes last. With one color, the neutral keeps the color of your shop. The wires keep the color of their supply through contacts, fuses and terminals.
 
-For one wire that is different, state the color beside its number: `guard("101", color="VIO")`. Every wire with that number gets the color. On a wire that has the name of a supply, such as 0vdc, the color covers only the wire at that contact, and the rest of the supply keeps its color. On a `.pin()`, as in `CR1.pin("A1", DC_24V, color="VIO")`, it covers only the wires that this `.pin()` makes. The page draws a slash across the wire, with the color beside it. The pages don't print the colors of the table. A factory lead has the color that you state in `leads=` on its device, or in the class of the part, as in `leads = {"1": "WHT/BRN"}`. The [size and the kind](#the-size-and-the-kind-of-a-wire) of a wire go in the same place.
+For one wire that is different, state the color beside its number: `guard.no("101", color="VIO")`. Every wire with that number gets the color. On a wire that has the name of a supply, such as 0vdc, the color covers only the wire at that contact, and the rest of the supply keeps its color. On a `.pin()`, as in `CR1.pin("A1", DC_24V, color="VIO")`, it covers only the wires that this `.pin()` makes. The page draws a slash across the wire, with the color beside it. The pages don't print the colors of the table. A factory lead has the color that you state in `leads=` on its device, or in the class of the part, as in `leads = {"1": "WHT/BRN"}`. The [size and the kind](#the-size-and-the-kind-of-a-wire) of a wire go in the same place.
 
 ### Power that stays live
 
@@ -228,9 +230,9 @@ with Sheet("Outputs"):
 
 A relay is a coil and a contact, drawn apart. The bare name is the part that fits the place: `load(stop_relay)` is the coil, and `wire(stop_relay)` is the contact. Write the part's name when you mean another one, such as `pump_starter.aux` in the quickstart, or when there are several, such as `plc.y[1]`.
 
-`~` picks the normally closed contact. It is not "not". The stop button in the quickstart is `~stop` because the button has a normally closed contact.
+`.nc` picks the normally closed contact. The plain name of a contact with one side is the normally open one. The stop button in the quickstart is `stop.nc` because the button has a normally closed contact.
 
-Contacts in series are separated by commas. Contacts in parallel go in `Or(...)`. When two contacts switch one coil or input, write one row with an `Or`, not two rows.
+Contacts in series are separated by commas. Contacts in parallel go in `Or(...)`. When two contacts switch one coil or input, write one row with an `Or`, not two rows. Python's `and`, `or` and `not` don't work on a device, and neither does `if contact:`. In a helper, write `if contact is not None:`.
 
 ## Several contacts
 
@@ -248,14 +250,14 @@ with Sheet("Fan"):
     with power(DC_24V, ret=DC_0V):
         with wire(fan.aux[1]):                    load(running)
         with wire(fan.aux["23..24"]):             load(cooling)
-        with wire(~fan.aux):                      load(stopped)
+        with wire(fan.aux.nc):                    load(stopped)
 ```
 
 ![The Fan sheet, with the contactor's coil in the first row and one of its three contacts in each of the others](../images/concepts-fan.svg)
 
 `aux=` lists the contacts of a contactor in physical order. ferrule numbers them by position, so these are 13-14, 23-24 and 31-32. A relay and a button list theirs in `contacts=`. `NO` and `NC` are single contacts, `SPDT` is one changeover contact, and `DPDT` is two.
 
-A row names a contact by its position, `fan.aux[1]`, or by its printed numbers, `fan.aux["23..24"]`. Leave the brackets out for the only contact of its kind, as `~fan.aux` does. On a changeover contact, `~` picks the normally closed side.
+A row names a contact by its position, `fan.aux[1]`, or by its printed numbers, `fan.aux["23..24"]`. Leave the brackets out for the only contact of its kind, as `fan.aux.nc` does. On a changeover contact, write the side, `.no` or `.nc`.
 
 An `AuxBlock` on the front of a contactor lists its contacts the same way: `.mount(AuxBlock(aux="NO NC"))`. Its positions start at 5, so `aux[5]` is 53-54 and `aux[6]` is 61-62.
 
@@ -274,17 +276,17 @@ with panel:
 with Sheet("Exhaust"):
     with power(GUARD_CLOSED, ret=DC_0V):          load(run_on)
     with power(DC_24V, ret=DC_0V):
-        with wire(run_on):                        load(exhaust)
+        with wire(run_on.no):                     load(exhaust)
         with wire(exhaust.timed):                 load(at_speed)
 ```
 
 ![The Exhaust sheet, with the timer's coil in the first row and its delay printed under it, and a timed contact in each of the other rows](../images/concepts-exhaust.svg)
 
-A row names a timer as it names a relay. The declaration states the delay once. With `on_delay=`, the contact waits after the coil turns on. With `off_delay=`, it waits after the coil turns off. The time has a unit, `ms`, `s`, `min` or `h`, and it can be the range of a dial, such as `"0-30 s"`.
+A row names a timer as it names a relay. This one has a changeover contact, so the row writes `run_on.no`. The declaration states the delay once. With `on_delay=`, the contact waits after the coil turns on. With `off_delay=`, it waits after the coil turns off. The time has a unit, `ms`, `s`, `min` or `h`, and it can be the range of a dial, such as `"0-30 s"`.
 
-A `TimerBlock` puts timed contacts on the front of a contactor. A row names them `exhaust.timed` and `~exhaust.timed`.
+A `TimerBlock` puts timed contacts on the front of a contactor. A row names them `exhaust.timed` and `exhaust.timed.nc`.
 
-A timer can also have contacts that don't wait, which it lists in `contacts=`. The plain name could then mean either kind, so write `run_on.timed` or `run_on.contact`.
+A timer can also have contacts that don't wait, such as `contacts="SPDT"`. A row then names the kind too, `run_on.timed.no` or `run_on.contact.no`.
 
 ## Selector switches
 
@@ -299,17 +301,17 @@ with panel:
 
 with Sheet("Blower"):
     with power(DC_24V, ret=DC_0V):
-        with wire(Or(blower_mode.hand, And(blower_mode.auto, door))):  load(blower)
-        with wire(~blower_mode.hand):                                  load(not_in_hand)
+        with wire(Or(blower_mode.hand, And(blower_mode.auto, door.no))):  load(blower)
+        with wire(blower_mode.off_auto):                                  load(not_in_hand)
 ```
 
 ![The Blower sheet, with a contact of the selector switch in each of three branches](../images/concepts-blower.svg)
 
-`positions=` lists the positions from left to right. `contacts=` lists each contact by the position that closes it, and a row names the contact by that word: `blower_mode.hand` is closed in HAND. The drawing prints the word under the contact.
+`positions=` lists the positions from left to right. `contacts=` lists each contact by the position that closes it. The name of a contact is the list of positions in which it is closed: `blower_mode.hand` is closed in HAND. The drawing prints the same words under the contact.
 
 A contact that closes in two positions has both words, joined with an underscore. List it as `contacts="HAND_AUTO"` and write `blower_mode.hand_auto`.
 
-`~blower_mode.hand` is closed in every position but HAND, so the drawing prints OFF AUTO under it.
+Each contact in this list has a second side, which is closed in every other position. `blower_mode.off_auto` is the other side of the HAND contact, so a row never writes `.nc` on a selector switch. A red NC block opens in the position that pushes it, so the one behind HAND is `off_auto`.
 
 `spring="HAND"` says that the switch springs back from HAND.
 
@@ -360,8 +362,8 @@ with panel:
 
 with Sheet("Oven"):
     with power(DC_24V, ret=DC_0V):
-        with wire(oven_hot(**OVEN)):              load(fan_relay)
-        with wire(oven_cold(**OVEN)):             load(heat_relay)
+        with wire(oven_hot.no(**OVEN)):           load(fan_relay)
+        with wire(oven_cold.no(**OVEN)):          load(heat_relay)
 ```
 
 ![The Oven sheet, with a slash and 14 AWG HIGH TEMP on the wire after each switch](../images/concepts-oven.svg)
@@ -488,7 +490,7 @@ M1  Contactor
   poles   1L1-2T1, 3L2-4T2, 5L3-6T3      wire(fan)
   aux[1]  13-14                      NO  fan.aux[1]
   aux[2]  23-24                      NO  fan.aux[2]
-  aux[3]  31-32                      NC  ~fan.aux[3]
+  aux[3]  31-32                      NC  fan.aux[3].nc
 ```
 
 `print()` lists what you can name on a device: the part, its pins as printed on the device, and what to write in a row. The contacts of an `AuxBlock` that you mounted before the `print()` are in the list too. `print(TB1)` lists the banks and the terminals of a strip in the same way.

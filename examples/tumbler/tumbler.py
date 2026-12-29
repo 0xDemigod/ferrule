@@ -15,7 +15,7 @@ from ferrule.hardware.automationdirect import C0_04THM, C0_10DD2E_D, PH50MLI, PS
 from ferrule.hardware.generic import (
     HMI, AuxBlock, Breaker, Contactor, ControlRelay, Fuse, GasValve, Horn, IgnitionControl, LimitSwitch,
     Motor, Overload, Sensor, TempSwitch, Thermocouple)
-from ferrule.parts import Load, Pin
+from ferrule.parts import Contact, Load, Pin
 from ferrule.quantities import VA
 
 # ── Parts in the box ───────────────────────────────────────────────────
@@ -65,8 +65,8 @@ class TumblerFuse(Fuse):                    # FU1, sheet 4
 class TumblerMotor(Motor):                  # MTR1 and MTR2, sheet 2
     labels = {"T1": "U", "T2": "V", "T3": "W", "PE": "E"}
 
-class TumblerLimitSwitch(LimitSwitch):      # LS1 to LS3, sheets 4 and 8
-    labels = {"13": "1", "14": "2"}
+class TumblerLimitSwitch(LimitSwitch):      # LS1 to LS3, sheets 4 and 8. The PDF draws one NO contact.
+    contact = Contact(no=("1", "2"), symbol="limit_switch")
 class TumblerTempSwitch(TempSwitch):        # TS1 and TS2, sheet 8
     labels = {"11": "1", "12": "2"}
 class TumblerThermocouple(Thermocouple):    # TH1, sheet 5. The PDF draws pins 1 to 4. Its wires land on 1 and 2.
@@ -133,7 +133,7 @@ with MACH:
     LS3  = TumblerLimitSwitch("LS3", "Sail",         # NO sail switch, closed by airflow
                               leads={"in": "ORG/BRN", "out": "WHT/ORG"})
     LS4  = Sensor("LS4", "Rotate").pin(Return, TB2.N)  # NO 3-wire PNP prox; the PDF omits the 0V lead
-    TS1  = TumblerTempSwitch("TS1", "CabinetLimit",  # high limits, closed when cool: ~ in rows
+    TS1  = TumblerTempSwitch("TS1", "CabinetLimit",  # high limits, closed when cool: .nc in rows
                              leads={"in": "VLT", "out": "VLT"})
     TS2  = TumblerTempSwitch("TS2", "Burner Loop Overheat", leads={"out": "Purple"})
     SV1  = GasValve("SV1")
@@ -172,7 +172,7 @@ with Sheet("PLC Inputs", show=[PLC1]):
         with wire(cbl1[1], FU1("20")):                   # one fuse, two field switches
             with wire(LS1("1"), cbl1[3]):   sense(PLC1.x[1])
             with wire(LS2("2"), cbl1[4]):   sense(PLC1.x[2])
-        with wire(R4.contact("3")):         sense(PLC1.x[3])    # airflow proven, via SailRelay
+        with wire(R4.contact.no("3")):      sense(PLC1.x[3])    # airflow proven, via SailRelay
         with wire(LS4("4")):                sense(PLC1.x[4])
         with wire(C1.aux("5")):             sense(PLC1.x[5])    # RotateFB
         with wire(C2.aux("6")):             sense(PLC1.x[6])    # BlowerFB
@@ -189,8 +189,8 @@ with Sheet("PLC - Therm Card"):
 
 with Sheet("Control"):
     with power(TB3.A, ret=TB3.B):
-        with wire(R5("13"), ~OL1.trip("17")):    load(C1)
-        with wire(R6("14"), ~OL2.trip("18")):    load(C2)
+        with wire(R5("13"), OL1.trip.nc("17")):  load(C1)
+        with wire(R6("14"), OL2.trip.nc("18")):  load(C2)
         with wire(R7("15")) as CALL_HEAT:        ...   # continues on Burner Loop
 
     with power(TB2.P):
@@ -209,7 +209,7 @@ with Sheet("Burner Loop"):
     with power(CALL_HEAT, ret=TB3.B):
         with wire(TB4[1], LS3("24"), TB4[2]):            # airflow proven
             load(R4.coil)                                # SailRelay, read back on x3
-            with wire(MTR2.speed("25"), TB4[3], ~TS1("26"), TB4[4], cbl1[5], ~TS2):   # at speed, cabinet limit, overheat
+            with wire(MTR2.speed("25"), TB4[3], TS1.nc("26"), TB4[4], cbl1[5], TS2.nc):   # at speed, cabinet limit, overheat
                 load(R3.call)                            # call for heat
 
     # One wire runs from R3 to the gas valve. Wire 7 on the PDF is a stand-in, not a real wire.

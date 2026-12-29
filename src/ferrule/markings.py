@@ -42,6 +42,7 @@ from ferrule.project import (
     part_name,
 )
 from ferrule.quantities import shown
+from ferrule.truth import NoTruth
 
 if TYPE_CHECKING:
     from ferrule.declare import Cable
@@ -93,7 +94,19 @@ class TerminalRef(Ref):
         return self
 
     def __invert__(self) -> Ref:
-        misused_point(self.text, self.kind, None, self.code)
+        misused_point(self.text, self.kind, "~", self.code)
+        return self
+
+    @property
+    def nc(self) -> Ref:
+        """Report `.nc`, because a terminal, a bank or a core is no contact."""
+        misused_point(self.text, self.kind, ".nc", self.code)
+        return self
+
+    @property
+    def no(self) -> Ref:
+        """Report `.no`, because a terminal, a bank or a core is no contact."""
+        misused_point(self.text, self.kind, ".no", self.code)
         return self
 
     @stands_in
@@ -156,7 +169,7 @@ NOTE_HINT = "remove note=. It says what to do with a spare conductor: a core of 
 """The hint for a `note=` on something that is no conductor (`spare-note`)."""
 
 
-class Places:
+class Places(NoTruth):
     """The names of terminals or cores, which a strip and a cable read in the same way.
 
     `_keys` holds the part of each number, marking and bank. A row writes a
@@ -371,7 +384,7 @@ class Places:
     def __invert__(self) -> Self:
         if spoiled(self):
             return self
-        misused_point(py_name(self.tag), self._ref.kind, None, self._write_one())
+        misused_point(py_name(self.tag), self._ref.kind, "~", self._write_one())
         return self
 
     def _write_one(self) -> Hint:

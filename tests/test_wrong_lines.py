@@ -83,6 +83,7 @@ def ends(rec: DeviceRec) -> list[tuple[str, range]]:
                 continue
         # The primary of a transformer has no name of its own in a row, only the name of its device.
         text = rec.tag if part.default and verb == "load" else rec.part_text(name)
+        text += rec.side_mark(name, False)
         found.append((f"with power({{}}): {verb}({text})", range(takes, most + 1)))
     return found
 
@@ -134,7 +135,7 @@ def test_each_row_to_a_transformer_names_its_pins(tmp_path: Path, rails: str, st
         ("not-through", "with power(L1), wire(X1.low): load(R1)"),
         ("line-count", "with power(L1), wire(X1.line): load(R1)"),
         ("not-fed", "with power(X1.line): load(X1.first)"),
-        ("no-nc", "with power(L1, L2), wire(~X1.line): load(X1.first)"),
+        ("no-nc", "with power(L1, L2), wire(X1.line.nc): load(X1.first)"),
     ],
 )
 def test_a_part_where_it_cannot_stand_is_drawn(

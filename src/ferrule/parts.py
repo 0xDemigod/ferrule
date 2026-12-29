@@ -574,7 +574,7 @@ class Through(Part):
 
     `Through("1L1", "2T1")` is one pole. `Through(("1L1", "2T1"), ("3L2", "4T2"))`
     is two. Fuses, breaker poles, overload heaters, PLC outputs and sensor
-    outputs are Through parts. `~` on one is a mistake, because it is not a
+    outputs are Through parts. `.nc` on one is a mistake, because it is not a
     contact. Use `Contact` for a part that has a normally open or a normally
     closed side.
 
@@ -636,6 +636,20 @@ class Through(Part):
         self._address(address)
         self._signal(signal)
 
+    @property
+    def two_sided(self) -> bool:
+        """Whether a row has to say which side it uses, with `.no` or `.nc`.
+
+        It is a contact with both sides. Each side of a contact on a selector
+        switch is a part of its own, with a name that says when it closes, so
+        a row picks neither one with a mark.
+        """
+        return False
+
+    def mark(self, nc: bool) -> str:
+        """Return what a row writes after the name for the NC side, or for the NO side."""
+        return ".nc" if nc else ".no" if self.two_sided else ""
+
     def with_pins(self, new: Callable[[Pin], Pin]) -> Self:
         out = super().with_pins(new)
         out.poles = tuple((new(a), new(b)) for a, b in self.poles)
@@ -661,9 +675,10 @@ class Capacitance(Resistance):
 class Contact(Through):
     """A contact with a normally open side, a normally closed side, or both.
 
-    The plain name in a row means the NO side, and `~` means the NC side. Give
-    each side as one (in, out) pair or as several pairs. A changeover contact
+    Give each side as one (in, out) pair or as several pairs. A changeover contact
     lists the common pin on both sides: `Contact(no=("C", "NO"), nc=("C", "NC"))`.
+    A row picks a side of a contact with both, with `.no` or `.nc`. For a contact
+    with one side, it writes the plain name of an NO contact, and `.nc` on an NC one.
 
     `solid_state=True` marks a transistor output that switches like a
     contact, such as a sensor's. Rows from two such outputs that meet are the
@@ -696,10 +711,14 @@ class Contact(Through):
 
     `turn=` holds the positions of a selector switch and the ones that close
     the contact. It is None for any other contact. `Selector` gives it to
-    each contact that the switch lists (`ferrule.positions`).
+    each side of each contact that the switch lists (`ferrule.positions`).
     """
 
     contact = True
+
+    @property
+    def two_sided(self) -> bool:
+        return bool(self.poles and self.nc)
 
     def __init__(
         self,
