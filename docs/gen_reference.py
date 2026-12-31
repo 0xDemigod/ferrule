@@ -113,8 +113,16 @@ several parts. The other names on this page are for a type with options that cha
                 *("takes", "labels", "terminals", "links", "drawn_as"),
                 *("north", "south", "east", "west"),
                 *("moves", "contact_list", "word_lists", "channels"),
-                *("parts_on_host", "positioned", "contactor", "soft_starter", "resistive"),
-                *("mech_interlock", "groundable", "estop", "premade", "boxed", "pigtail"),
+                *("parts_on_host", "positioned", "contactor", "soft_starter", "drive"),
+                *(
+                    "resistive",
+                    "mech_interlock",
+                    "groundable",
+                    "estop",
+                    "premade",
+                    "boxed",
+                    "pigtail",
+                ),
                 *("define", "contact_parts", "option", "option_tap", "sides", "check"),
                 *("pin", "spare", "mount"),
             )
@@ -212,7 +220,7 @@ hold. You read them and don't import them.""",
             "ferrule.rules.check_interlock",
         ),
         members={
-            "DeviceView": ("name", "hosts", "host", "mounted", "powered"),
+            "DeviceView": ("name", "hosts", "host", "mounted", "powered", "opens_with_coil"),
             "Finding": ("where", "message"),
         },
         # The build makes each view, and the call shows private fields.
