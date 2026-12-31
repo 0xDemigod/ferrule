@@ -201,6 +201,31 @@ def test_record_leaves_imports_and_path_alone(tmp_path: Path) -> None:
     assert sys.path == path
 
 
+def test_record_forgets_a_shared_namespace_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    (a / "sheets").mkdir(parents=True)
+    b.mkdir()
+    (a / "panel.py").write_text(
+        "import sheets.one\nimport sheets.shared.helper\n", encoding="utf-8"
+    )
+    (a / "sheets/one.py").write_text(
+        'from ferrule import Sheet\nwith Sheet("A"): ...\n', encoding="utf-8"
+    )
+    (b / "panel.py").write_text("import sheets\n", encoding="utf-8")
+    (b / "sheets.py").write_text(
+        'from ferrule import Sheet\nwith Sheet("B"): ...\n', encoding="utf-8"
+    )
+    (tmp_path / "sheets/shared").mkdir(parents=True)
+    (tmp_path / "sheets/shared/helper.py").touch()
+    monkeypatch.syspath_prepend(tmp_path)
+
+    assert [s.title for s in ferrule.record(a / "panel.py").sheets] == ["A"]
+    assert [s.title for s in ferrule.record(b / "panel.py").sheets] == ["B"]
+    assert {"sheets", "sheets.one", "sheets.shared", "sheets.shared.helper"}.isdisjoint(sys.modules)
+
+
 # ── what the recorder leaves out ───────────────────────────────────────
 
 
