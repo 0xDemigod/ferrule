@@ -90,13 +90,22 @@ def record(path: str | os.PathLike[str], *, source: str | None = None) -> Record
         raise
     finally:
         _active.reset(token)
-        sys.path.remove(folder)
         # Forget the sheet files this record imported, so that the next record runs them.
-        new = [(name, sys.modules[name]) for name in set(sys.modules) - before]
-        for name in [x for x, sheet in new if x == file.stem or _own(sheet).startswith(inside)]:
-            del sys.modules[name]
-        if previous is not None:
-            sys.modules[file.stem] = previous
+        try:
+            new = set(sys.modules) - before
+            forget = {
+                name
+                for name in new
+                if name == file.stem or _own(sys.modules[name]).startswith(inside)
+            }
+            children = tuple(name + "." for name in forget)
+            for name in new:
+                if name in forget or name.startswith(children):
+                    del sys.modules[name]
+        finally:
+            sys.path.remove(folder)
+            if previous is not None:
+                sys.modules[file.stem] = previous
     project.findings = place(project.findings, reader(project._sources), project.names)
     return project
 
