@@ -67,10 +67,12 @@ def record(path: str | os.PathLike[str], *, source: str | None = None) -> Record
     token = _active.set(project)
     # The folder comes first, also when a test run has the folders of other drawings on the path.
     sys.path.insert(0, folder)
+    saved: dict[str, types.ModuleType] = {}
+    links: list[tuple[types.ModuleType, str, object]] = []
     before: set[str] | None = None
     try:
         # A sheet file imported earlier, outside record(), would not run again.
-        _forget_modules(_drawing_modules(inside), sys.modules)
+        saved, links = _forget_modules(_drawing_modules(inside), sys.modules)
         before = set(sys.modules)
         sys.modules[file.stem] = module
         exec(compile(text, str(file), "exec"), module.__dict__)
@@ -101,6 +103,9 @@ def record(path: str | os.PathLike[str], *, source: str | None = None) -> Record
                 }
                 _forget_modules(forget, new)
         finally:
+            sys.modules.update(saved)
+            for parent, child, value in links:
+                vars(parent)[child] = value
             sys.path.remove(folder)
             if previous is not None:
                 sys.modules[file.stem] = previous
@@ -238,7 +243,9 @@ def _import_line(name: str | None) -> str | None:
     return None
 
 
-def _forget_modules(names: Iterable[str], candidates: Iterable[str]) -> None:
+def _forget_modules(
+    names: Iterable[str], candidates: Iterable[str]
+) -> tuple[dict[str, types.ModuleType], list[tuple[types.ModuleType, str, object]]]:
     """Forget the named modules and their children from *candidates*.
 
     A parent that stays must not serve a forgotten module in a `from` import.
@@ -246,17 +253,17 @@ def _forget_modules(names: Iterable[str], candidates: Iterable[str]) -> None:
     roots = set(names)
     children = tuple(name + "." for name in roots)
     forget = {name for name in candidates if name in roots or name.startswith(children)}
-    for name in forget:
-        module = sys.modules.pop(name)
+    removed = {name: sys.modules.pop(name) for name in forget}
+    links = []
+    for name, module in removed.items():
         parent_name, _, child = name.rpartition(".")
         parent = sys.modules.get(parent_name)
-        if (
-            module is not None
-            and parent is not None
-            and parent_name not in forget
-            and vars(parent).get(child) is module
-        ):
-            del vars(parent)[child]
+        if parent is not None and child in vars(parent):
+            value = vars(parent)[child]
+            links.append((parent, child, value))
+            if module is not None and value is module:
+                del vars(parent)[child]
+    return removed, links
 
 
 def _drawing_modules(inside: str) -> list[str]:
