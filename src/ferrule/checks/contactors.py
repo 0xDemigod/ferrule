@@ -422,9 +422,17 @@ def _lands(model: Model, pins: set[int]) -> Where:
 
 
 def _use(model: Model, rec: DeviceRec, pins: set[int]) -> Where:
-    """Return the first place where a row passes through *rec* to one of its load pins *pins*."""
-    uses = [el.where for el, _, end in model.collected.passes if end in pins]
-    return min(uses or [rec.where], key=_spot)
+    """Return the first row through *pins* of *rec*, or a .pin() that wires one of them."""
+    firsts = {a for a, _ in model.collected.poles}
+    for some in (pins & firsts, pins):
+        uses = [el.where for el, a, b in model.collected.passes if a in some or b in some]
+        if not uses:
+            uses = [
+                connection_at(c) for c in model.connections if c.decl is not None and c.b in some
+            ]
+        if uses:
+            return min(uses, key=_spot)
+    return rec.where
 
 
 def _feeds(model: Model, feeders: Feeders, pins: set[int]) -> set[int]:

@@ -466,6 +466,58 @@ def test_a_line_on_two_pins_has_a_warning_in_each_kind_of_starter(
     assert (found.code, found.message) == ("same-supply", message)
 
 
+@pytest.mark.parametrize("extra", ["none", "other pins", "other device"])
+def test_warnings_point_at_the_pins_that_wire_the_contactor(tmp_path: Path, extra: str) -> None:
+    devices = f"{contactors('KF', 'KR')}\n{M1}"
+    first, lines = "", '"1L1": L3, "3L2": L2, "5L3": L3'
+    if extra == "other pins":
+        devices = f'{contactors("KF")}\nKR = Contactor("KR")\n{M1}'
+        first = 'KR.pin("A1", P)\nKR.pin("A2", N1)\nKR.pin("3L2", L2)\n'
+        lines = '"1L1": L3, "5L3": L3'
+    elif extra == "other device":
+        devices += f"\n{M2}"
+        first = 'M2.pin({"T1": KR["2T1"], "T2": KR["4T2"], "T3": KR["6T3"]})\n'
+    wrong = f'KR.pin({{{lines}, "2T1": a, "4T2": b, "6T3": c}})'
+    rows = f"with power(L1, L2, L3), wire(KF) as (a, b, c): load(M1)\n{first}{wrong}"
+    text = drawing(devices, rows)
+    _, built = build_text(tmp_path, text, "panel.py")
+    same = of_motors(built)
+    (both,) = [f for f in built.findings if f.code == "contactors-both-on"]
+    motors = ["M1", "M2"] if extra == "other device" else ["M1"]
+    assert [(f.code, f.message) for f in same] == [
+        ("same-supply", f"KR brings L3 to both T1 and T3 of {motor}") for motor in motors
+    ]
+    assert all(f.frames[0].lines[0] == wrong for f in same)
+    assert both.message == BOTH_ON
+    assert [frame.lines[0] for frame in both.frames] == [rows.splitlines()[0], wrong]
+    assert all(f.frames[0].caret is not None for f in same)
+    assert both.frames[1].caret is not None
+
+
+def test_same_supply_points_at_the_line_pins_when_the_load_is_pinned_first(tmp_path: Path) -> None:
+    devices = f"{contactors('KF', 'KR')}\n{M1}"
+    first = "with power(L1, L2, L3), wire(KF) as (a, b, c): load(M1)"
+    wrong = 'KR.pin({"1L1": L3, "3L2": L2, "5L3": L3})'
+    rows = f'{first}\nKR.pin({{"2T1": a, "4T2": b, "6T3": c}})\n{wrong}'
+    (same,) = build(tmp_path, devices, rows)
+    assert same.code == "same-supply"
+    assert same.frames[0].lines[0] == wrong
+    assert caret_text(same) == "L3"
+
+
+def test_a_row_through_pinned_poles_still_has_the_warning_caret(tmp_path: Path) -> None:
+    devices = f"{contactors('KF', 'KR')}\n{M1}"
+    first = "with power(L1, L2, L3), wire(KF) as (a, b, c): load(M1)"
+    row = "with power(L3, L2, L3): feed(KR.poles)"
+    rows = f'{first}\nKR.pin({{"2T1": a, "4T2": b, "6T3": c}})\n{row}'
+    _, built = build_text(tmp_path, drawing(devices, rows), "panel.py")
+    (same,) = of_motors(built)
+    (both,) = [f for f in built.findings if f.code == "contactors-both-on"]
+    assert same.code == "same-supply"
+    assert same.frames[0].lines[0] == row
+    assert [frame.lines[0] for frame in both.frames] == [first, row]
+
+
 def test_the_hint_has_the_names_of_the_file(tmp_path: Path) -> None:
     text = drawing(
         f"{contactors('KF', 'KR')}\n{M1}", f"{KF_ROW}\nwith power(L3, L2, L3), wire(KR): load(M1)"
