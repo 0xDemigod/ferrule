@@ -494,6 +494,17 @@ def test_warnings_point_at_the_pins_that_wire_the_contactor(tmp_path: Path, extr
     assert both.frames[1].caret is not None
 
 
+def test_same_supply_points_at_the_line_pins_when_the_load_is_pinned_first(tmp_path: Path) -> None:
+    devices = f"{contactors('KF', 'KR')}\n{M1}"
+    first = "with power(L1, L2, L3), wire(KF) as (a, b, c): load(M1)"
+    wrong = 'KR.pin({"1L1": L3, "3L2": L2, "5L3": L3})'
+    rows = f'{first}\nKR.pin({{"2T1": a, "4T2": b, "6T3": c}})\n{wrong}'
+    (same,) = build(tmp_path, devices, rows)
+    assert same.code == "same-supply"
+    assert same.frames[0].lines[0] == wrong
+    assert caret_text(same) == "L3"
+
+
 def test_a_row_through_pinned_poles_still_has_the_warning_caret(tmp_path: Path) -> None:
     devices = f"{contactors('KF', 'KR')}\n{M1}"
     first = "with power(L1, L2, L3), wire(KF) as (a, b, c): load(M1)"
