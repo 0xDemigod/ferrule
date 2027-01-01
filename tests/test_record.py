@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import importlib
 import sys
 import typing
 from collections.abc import Iterator
@@ -224,6 +225,56 @@ def test_record_forgets_a_shared_namespace_package(
     assert [s.title for s in ferrule.record(a / "panel.py").sheets] == ["A"]
     assert [s.title for s in ferrule.record(b / "panel.py").sheets] == ["B"]
     assert {"sheets", "sheets.one", "sheets.shared", "sheets.shared.helper"}.isdisjoint(sys.modules)
+
+
+@pytest.mark.parametrize("package_declares", [True, False])
+def test_record_reloads_preimported_sheet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package_declares: bool
+) -> None:
+    package = tmp_path / "preimported_sheets"
+    package.mkdir()
+    declarations = (
+        "from ferrule import Location\nfrom ferrule.hardware.generic import LimitSwitch\n"
+        'with Location("Main"):\n    LS1 = LimitSwitch("LS1")\n'
+    )
+    sheet = 'from ferrule import Sheet\nwith Sheet("A"): ...\n'
+    main = tmp_path / "panel.py"
+    if package_declares:
+        (package / "__init__.py").write_text(declarations, encoding="utf-8")
+        (package / "power").mkdir()
+        (package / "power/one.py").write_text(sheet, encoding="utf-8")
+        main.write_text("import preimported_sheets.power.one\n", encoding="utf-8")
+        name = "preimported_sheets.power.one"
+    else:
+        (package / "__init__.py").touch()
+        (package / "one.py").write_text(declarations + sheet, encoding="utf-8")
+        main.write_text("from preimported_sheets import one\n", encoding="utf-8")
+        name = "preimported_sheets.one"
+    monkeypatch.syspath_prepend(tmp_path)
+    path = list(sys.path)
+    outside = ferrule.RecordedProject("outside")
+    token = _active.set(outside)
+    try:
+        importlib.import_module(name)
+        parent = sys.modules["preimported_sheets"]
+        for _ in range(2):
+            project = ferrule.record(main)
+            assert [s.title for s in project.sheets] == ["A"]
+            assert [d.tag for d in project.devices] == ["LS1"]
+            assert name not in sys.modules
+            assert sys.path == path
+            assert _active.get() is outside
+            if package_declares:
+                assert "preimported_sheets.power" not in sys.modules
+                assert "preimported_sheets" not in sys.modules
+            else:
+                assert sys.modules["preimported_sheets"] is parent
+                assert "one" not in vars(parent)
+    finally:
+        _active.reset(token)
+        for module_name in list(sys.modules):
+            if module_name == "preimported_sheets" or module_name.startswith("preimported_sheets."):
+                sys.modules.pop(module_name)
 
 
 # ── what the recorder leaves out ───────────────────────────────────────

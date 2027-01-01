@@ -11,7 +11,7 @@ import site
 import sys
 import sysconfig
 import types
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from itertools import chain
 from pathlib import Path
 
@@ -67,12 +67,12 @@ def record(path: str | os.PathLike[str], *, source: str | None = None) -> Record
     token = _active.set(project)
     # The folder comes first, also when a test run has the folders of other drawings on the path.
     sys.path.insert(0, folder)
-    # A sheet file imported earlier, outside record(), would not run again.
-    for name in _drawing_modules(inside):
-        del sys.modules[name]
-    before = set(sys.modules)
-    sys.modules[file.stem] = module
+    before: set[str] | None = None
     try:
+        # A sheet file imported earlier, outside record(), would not run again.
+        _forget_modules(_drawing_modules(inside), sys.modules)
+        before = set(sys.modules)
+        sys.modules[file.stem] = module
         exec(compile(text, str(file), "exec"), module.__dict__)
         finish(project)
         _read(project, module, str(file), text)
@@ -92,16 +92,14 @@ def record(path: str | os.PathLike[str], *, source: str | None = None) -> Record
         _active.reset(token)
         # Forget the sheet files this record imported, so that the next record runs them.
         try:
-            new = set(sys.modules) - before
-            forget = {
-                name
-                for name in new
-                if name == file.stem or _own(sys.modules[name]).startswith(inside)
-            }
-            children = tuple(name + "." for name in forget)
-            for name in new:
-                if name in forget or name.startswith(children):
-                    del sys.modules[name]
+            if before is not None:
+                new = set(sys.modules) - before
+                forget = {
+                    name
+                    for name in new
+                    if name == file.stem or _own(sys.modules[name]).startswith(inside)
+                }
+                _forget_modules(forget, new)
         finally:
             sys.path.remove(folder)
             if previous is not None:
@@ -238,6 +236,27 @@ def _import_line(name: str | None) -> str | None:
         if name in importlib.import_module(module).__all__:
             return f"from {module} import {name}"
     return None
+
+
+def _forget_modules(names: Iterable[str], candidates: Iterable[str]) -> None:
+    """Forget the named modules and their children from *candidates*.
+
+    A parent that stays must not serve a forgotten module in a `from` import.
+    """
+    roots = set(names)
+    children = tuple(name + "." for name in roots)
+    forget = {name for name in candidates if name in roots or name.startswith(children)}
+    for name in forget:
+        module = sys.modules.pop(name)
+        parent_name, _, child = name.rpartition(".")
+        parent = sys.modules.get(parent_name)
+        if (
+            module is not None
+            and parent is not None
+            and parent_name not in forget
+            and vars(parent).get(child) is module
+        ):
+            del vars(parent)[child]
 
 
 def _drawing_modules(inside: str) -> list[str]:
