@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import importlib
 import sys
 import typing
 from collections.abc import Iterator
@@ -224,6 +225,95 @@ def test_record_forgets_a_shared_namespace_package(
     assert [s.title for s in ferrule.record(a / "panel.py").sheets] == ["A"]
     assert [s.title for s in ferrule.record(b / "panel.py").sheets] == ["B"]
     assert {"sheets", "sheets.one", "sheets.shared", "sheets.shared.helper"}.isdisjoint(sys.modules)
+
+
+@pytest.mark.parametrize("package_declares", [True, False])
+def test_record_reloads_preimported_sheet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package_declares: bool
+) -> None:
+    package = tmp_path / "preimported_sheets"
+    package.mkdir()
+    declarations = (
+        "from ferrule import Location\nfrom ferrule.hardware.generic import LimitSwitch\n"
+        'with Location("Main"):\n    LS1 = LimitSwitch("LS1")\n'
+    )
+    sheet = 'from ferrule import Sheet\nwith Sheet("A"): ...\n'
+    main = tmp_path / "panel.py"
+    if package_declares:
+        (package / "__init__.py").write_text(declarations, encoding="utf-8")
+        (package / "power").mkdir()
+        (package / "power/one.py").write_text(sheet, encoding="utf-8")
+        main.write_text("import preimported_sheets.power.one\n", encoding="utf-8")
+        name = "preimported_sheets.power.one"
+    else:
+        (package / "__init__.py").touch()
+        (package / "one.py").write_text(declarations + sheet, encoding="utf-8")
+        main.write_text("from preimported_sheets import one\n", encoding="utf-8")
+        name = "preimported_sheets.one"
+    monkeypatch.syspath_prepend(tmp_path)
+    path = list(sys.path)
+    outside = ferrule.RecordedProject("outside")
+    token = _active.set(outside)
+    try:
+        original = importlib.import_module(name)
+        parent = sys.modules["preimported_sheets"]
+        owner = sys.modules[name.rpartition(".")[0]]
+        device = vars(parent if package_declares else original)["LS1"]
+        for source in (None, f"import {name}"):
+            project = ferrule.record(main, source=source)
+            assert [s.title for s in project.sheets] == ["A"]
+            assert [d.tag for d in project.devices] == ["LS1"]
+            assert sys.modules[name] is original
+            assert sys.modules["preimported_sheets"] is parent
+            assert vars(owner)["one"] is original
+            assert vars(parent if package_declares else original)["LS1"] is device
+            if package_declares:
+                assert sys.modules["preimported_sheets.power"] is vars(parent)["power"] is owner
+            assert sys.path == path
+            assert _active.get() is outside
+        with pytest.raises(RuntimeError, match="bad drawing"):
+            ferrule.record(main, source=f'import {name}\nraise RuntimeError("bad drawing")')
+        assert sys.modules[name] is vars(owner)["one"] is original
+    finally:
+        _active.reset(token)
+        for module_name in list(sys.modules):
+            if module_name == "preimported_sheets" or module_name.startswith("preimported_sheets."):
+                sys.modules.pop(module_name)
+
+
+def test_record_during_test_module_import(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plant = tmp_path / "recording_plant"
+    tests = plant / "tests"
+    tests.mkdir(parents=True)
+    (plant / "__init__.py").write_text(
+        "from ferrule import Location\nfrom ferrule.hardware.generic import LimitSwitch\n"
+        'with Location("Main"):\n    LS1 = LimitSwitch("LS1")\n',
+        encoding="utf-8",
+    )
+    (tests / "__init__.py").touch()
+    (tests / "test_panel.py").write_text(
+        "from pathlib import Path\nimport ferrule\n"
+        'P = ferrule.record(Path(__file__).parents[2] / "panel.py")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "panel.py").write_text(
+        'import recording_plant\nfrom ferrule import Sheet\nwith Sheet("A"): ...\n',
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(tmp_path)
+    token = _active.set(ferrule.RecordedProject("outside"))
+    try:
+        parent = importlib.import_module("recording_plant.tests")
+        name = "recording_plant.tests.test_panel"
+        module = importlib.import_module(name)
+        assert sys.modules[name] is vars(parent)["test_panel"] is module
+        assert sys.modules["recording_plant.tests"] is parent
+        assert [d.tag for d in module.P.devices] == ["LS1"]
+    finally:
+        _active.reset(token)
+        for name in list(sys.modules):
+            if name == "recording_plant" or name.startswith("recording_plant."):
+                sys.modules.pop(name)
 
 
 # ── what the recorder leaves out ───────────────────────────────────────
@@ -508,12 +598,13 @@ def test_record_forgets_only_what_it_imported(tmp_path: Path) -> None:
         assert sys.modules["helper_pkg"] is helper_pkg
         # A sheet file imported before runs again, into the record's project.
         assert [d.tag for d in project.devices] == ["LS1"]
-        assert "decl" not in sys.modules
+        assert sys.modules["decl"] is decl
         assert decl.LS1 is not None
     finally:
         sys.path.remove(str(tmp_path / "lib"))
         sys.path.remove(str(tmp_path))
         sys.modules.pop("helper_pkg", None)
+        sys.modules.pop("decl", None)
 
 
 # ── options that build a part of the same name ─────────────────────────
